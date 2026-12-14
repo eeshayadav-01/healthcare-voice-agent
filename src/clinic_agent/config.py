@@ -21,6 +21,13 @@ class Settings:
     reference_date: date | None
     enable_admin: bool
     backend_url: str
+    # LLM (see .env.example). llm_mode: auto = live if a key is set, else mock.
+    llm_mode: str = "auto"
+    model: str = "claude-opus-5-5"
+    effort: str = "low"
+    llm_timeout_s: float = 20.0
+    llm_fallbacks: bool = True
+    enable_fault_injection: bool = True
 
 
 def load_settings() -> Settings:
@@ -31,4 +38,18 @@ def load_settings() -> Settings:
         reference_date=date.fromisoformat(ref) if ref else None,
         enable_admin=os.getenv("CLINIC_ENABLE_ADMIN", "true").lower() == "true",
         backend_url=os.getenv("CLINIC_BACKEND_URL", "http://127.0.0.1:8000"),
+        llm_mode=os.getenv("AGENT_LLM_MODE", "auto").lower(),
+        model=os.getenv("AGENT_MODEL", "claude-opus-5-5"),
+        effort=os.getenv("AGENT_EFFORT", "low"),
+        llm_timeout_s=float(os.getenv("AGENT_LLM_TIMEOUT_S", "20")),
+        llm_fallbacks=os.getenv("AGENT_LLM_FALLBACKS", "true").lower() == "true",
+        enable_fault_injection=os.getenv("CLINIC_ENABLE_FAULTS", "true").lower() == "true",
     )
+
+
+def has_anthropic_credentials() -> bool:
+    """True if the SDK can find credentials (key, token or `ant auth login` profile). Never reads values out."""
+    load_dotenv()
+    if os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"):
+        return True
+    return (Path.home() / ".config" / "anthropic").is_dir()
