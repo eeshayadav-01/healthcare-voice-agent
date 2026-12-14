@@ -86,6 +86,9 @@ class ClinicClient:
     async def get_appointment(self, patient_id: int, appointment_id: int) -> BackendResult:
         return await self._request("GET", f"/patients/{patient_id}/appointments/{appointment_id}")
 
+    async def list_providers(self) -> BackendResult:
+        return await self._request("GET", "/providers")
+
     async def resolve_provider(self, query: str) -> BackendResult:
         return await self._request("GET", "/providers/resolve", params={"query": query})
 

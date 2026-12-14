@@ -102,6 +102,10 @@ class ConfirmInput(_Input):
     operation_id: str = Field(min_length=1, max_length=64)
 
 
+class ListProvidersInput(_Input):
+    pass
+
+
 class FaqInput(_Input):
     question: str = Field(min_length=1, max_length=500)
 
@@ -166,6 +170,7 @@ class ToolExecutor:
             "reschedule_appointment": (RescheduleInput, self._reschedule),
             "cancel_appointment": (CancelInput, self._cancel),
             "confirm_operation": (ConfirmInput, self._confirm),
+            "list_providers": (ListProvidersInput, self._list_providers),
             "lookup_faq": (FaqInput, self._lookup_faq),
             "transfer_to_staff": (TransferInput, self._transfer),
         }
@@ -217,9 +222,15 @@ class ToolExecutor:
             # Collapse "no such patient" and "wrong DOB" so callers can't probe
             # which names exist in the practice.
             count = self.state.record_failure(VERIFY_STEP)
+            message = "No patient record matches that name and date of birth."
+            if res.details.get("near_match") and count < MAX_VERIFY_ATTEMPTS:
+                message += (
+                    " The name may have been misheard. Ask the caller to spell their first and last name"
+                    " letter by letter, read the spelling back, then try once more."
+                )
             return error(
                 ErrorCode.IDENTITY_VERIFICATION_FAILED,
-                "No patient record matches that name and date of birth.",
+                message,
                 attempts_remaining=max(0, MAX_VERIFY_ATTEMPTS - count),
             )
         return from_backend(res)
@@ -434,6 +445,15 @@ class ToolExecutor:
         return {"cancelled": _appointment_view(data["appointment"])}
 
     # -------------------------------------------------------- faq and handoff
+
+    async def _list_providers(self, _: ListProvidersInput) -> dict:
+        res = await self.client.list_providers()
+        if not res.ok:
+            return from_backend(res)
+        return {
+            "ok": True,
+            "providers": [{"name": p["name"], "specialty": p["specialty"]} for p in res.data["providers"]],
+        }
 
     async def _lookup_faq(self, inp: FaqInput) -> dict:
         entries = self.faq.search(inp.question)

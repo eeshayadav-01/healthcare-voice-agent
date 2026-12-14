@@ -25,6 +25,7 @@ from clinic_agent.clock import CLINIC_TZ, Clock, from_iso, local_to_utc, spoken_
 MAX_SEARCH_DAYS = 31
 PROVIDER_SIMILARITY = 0.75  # last names at least this similar are "confusable"
 PROVIDER_FUZZY_MIN = 0.6
+NAME_NEAR_MATCH = 0.75  # patient-name similarity that triggers a spell-it-out request
 
 _TITLES = {"dr", "doctor", "mr", "mrs", "ms", "miss"}
 
@@ -54,17 +55,23 @@ class ClinicService:
         caller-facing failure so callers cannot probe who is a patient.
         """
         wanted = normalize_name(full_name)
-        rows = [
-            r
-            for r in self.conn.execute("SELECT id, first_name, last_name, dob FROM patients")
-            if normalize_name(f"{r['first_name']} {r['last_name']}") == wanted
-        ]
-        if not rows:
-            raise ClinicError(ErrorCode.PATIENT_NOT_FOUND, "No patient with that name.")
+        everyone = list(self.conn.execute("SELECT id, first_name, last_name, dob FROM patients"))
+        rows = [r for r in everyone if normalize_name(f"{r['first_name']} {r['last_name']}") == wanted]
         match = [r for r in rows if r["dob"] == dob.isoformat()]
-        if not match:
-            raise ClinicError(ErrorCode.IDENTITY_VERIFICATION_FAILED, "Name and date of birth do not match.")
-        return {"patient_id": match[0]["id"], "first_name": match[0]["first_name"]}
+        if match:
+            return {"patient_id": match[0]["id"], "first_name": match[0]["first_name"]}
+        # Never verify on a fuzzy match. But if a similar-sounding name has
+        # this exact DOB, the name was probably mis-transcribed ("Catherine
+        # Lee" vs "Katherine Lee"): flag it so the agent asks for a spelling.
+        near = any(
+            r["dob"] == dob.isoformat()
+            and _similar(normalize_name(f"{r['first_name']} {r['last_name']}"), wanted) >= NAME_NEAR_MATCH
+            for r in everyone
+        )
+        details = {"near_match": True} if near else None
+        if not rows:
+            raise ClinicError(ErrorCode.PATIENT_NOT_FOUND, "No patient with that name.", details=details)
+        raise ClinicError(ErrorCode.IDENTITY_VERIFICATION_FAILED, "Name and date of birth do not match.", details=details)
 
     def register_patient(self, first_name: str, last_name: str, dob: date, phone: str) -> dict:
         with transaction(self.conn):

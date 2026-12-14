@@ -201,3 +201,12 @@ def test_record_handoff(service, conn):
     result = service.record_handoff(session_id="sess_x", reason="caller_requested", summary={"k": "v"})
     row = conn.execute("SELECT * FROM handoffs WHERE id = ?", (result["handoff_id"],)).fetchone()
     assert row["reason"] == "caller_requested"
+
+
+def test_verify_flags_near_match_only_with_same_dob(service):
+    with pytest.raises(ClinicError) as exc:
+        service.verify_patient("Catherine Lee", date(1979, 8, 5))
+    assert exc.value.details == {"near_match": True}
+    with pytest.raises(ClinicError) as exc:
+        service.verify_patient("Catherine Lee", date(1979, 8, 6))
+    assert exc.value.details == {}

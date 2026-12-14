@@ -386,3 +386,28 @@ async def test_faq_not_found_tells_agent_to_offer_transfer(executor):
 async def test_unknown_tool_and_bad_arguments(executor):
     assert code(await executor.execute("delete_everything", {})) == "VALIDATION_ERROR"
     assert code(await executor.execute("book_appointment", {"slot_id": "abc", "visit_type": "follow_up"})) == "VALIDATION_ERROR"
+
+
+# ------------------------------------------------- STT name errors (CP1)
+
+
+async def test_misheard_name_with_matching_dob_asks_for_spelling(executor):
+    # Seeded: Katherine Lee 1979-08-05 and Catherine Li 1983-02-11.
+    res = await executor.execute("verify_patient", {"full_name": "Catherine Lee", "date_of_birth": "1979-08-05"})
+    assert code(res) == "IDENTITY_VERIFICATION_FAILED"
+    assert "spell" in res["error"]["message"]
+    assert not executor.state.is_verified  # never verified on a fuzzy match
+    ok = await executor.execute("verify_patient", {"full_name": "Katherine Lee", "date_of_birth": "1979-08-05"})
+    assert ok["verified"] and ok["first_name"] == "Katherine"
+
+
+async def test_no_spelling_hint_without_dob_match(executor):
+    res = await executor.execute("verify_patient", {"full_name": "Catherine Lee", "date_of_birth": "1990-01-01"})
+    assert code(res) == "IDENTITY_VERIFICATION_FAILED"
+    assert "spell" not in res["error"]["message"]
+
+
+async def test_list_providers_is_grounded_and_minimal(executor):
+    res = await executor.execute("list_providers", {})
+    assert [p["name"] for p in res["providers"]] == ["Dr. Priya Patel", "Dr. Rajiv Patil", "Dr. James Okafor"]
+    assert set(res["providers"][0]) == {"name", "specialty"}
