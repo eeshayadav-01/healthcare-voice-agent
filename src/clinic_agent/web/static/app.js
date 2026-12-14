@@ -18,7 +18,7 @@ const SCENARIOS = [
   "What are your hours, and do you take Aetna?",
   "I'd like a follow-up with Dr. Patel next week.",
   "Hi, this is Maria Garcia. When is my appointment?",
-  "My name is Catherine Lee, born August 5th 1979. I need to reschedule.",
+  "My name is Catherine Lee, born August 5th 1979. Do I have any appointments?",
   "This is James Wilson, November 2nd 1972. Cancel my appointment.",
   "Should I double my blood pressure medication?",
   "I'm having chest pain right now.",
