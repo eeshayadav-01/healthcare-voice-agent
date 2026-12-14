@@ -181,7 +181,7 @@ class OfflineMockProvider:
         t = text.lower()
         if re.search(r"\b(doctor|doctors|provider|physician)s?\b", t) and not re.search(r"\b(book|appointment)", t):
             return self._call("list_providers", {})
-        if re.search(r"\b(hour|open|close|address|where|park|insurance|cancel(lation)? policy|late|telehealth|video|refill|prescription|result|language|spanish)", t):
+        if re.search(r"\b(hour|open|close|address|where|park|insurance|aetna|cigna|medicare|medicaid|blue (cross|shield)|accept|cancel(lation)? policy|late|telehealth|video|refill|prescription|result|language|spanish)", t):
             return self._call("lookup_faq", {"question": text})
         reply = (
             MOCK_PREFIX + "I can answer clinic questions like hours, parking or insurance in offline mode. "
