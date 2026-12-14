@@ -76,13 +76,15 @@ class AnthropicProvider:
         kwargs = dict(
             model=self.model,
             max_tokens=8000,
-            system=system,
+            # Breakpoint 1: tools + system prompt, identical for every caller, so a
+            # new conversation reads them from cache instead of writing them again.
+            system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             messages=messages,
             tools=tools,
             # Voice is latency-sensitive and the task is narrow: low effort.
             # Thinking stays adaptive (Opus 5.5 cannot disable it).
             output_config={"effort": self.effort},
-            # System prompt + tools are identical every turn: cache them.
+            # Breakpoint 2 (automatic): the end of this conversation so far.
             cache_control={"type": "ephemeral"},
         )
         try:
@@ -111,7 +113,11 @@ class AnthropicProvider:
             "input_tokens": u.input_tokens,
             "output_tokens": u.output_tokens,
             "cache_read_tokens": getattr(u, "cache_read_input_tokens", None) or 0,
+            "cache_write_tokens": getattr(u, "cache_creation_input_tokens", None) or 0,
         }
+        # A served-by-fallback turn bills at the fallback model's rates: record which model answered.
+        if getattr(resp, "model", None) and resp.model != self.model:
+            usage["served_by"] = resp.model
         return LLMTurn(resp.content, text, calls, resp.stop_reason or "end_turn", usage)
 
 

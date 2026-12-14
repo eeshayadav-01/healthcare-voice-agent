@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -151,7 +152,10 @@ class ConversationEngine:
             if turn.stop_reason == "refusal":
                 raise LLMUnavailable("refusal")
             if not turn.tool_calls:
-                return turn.text
+                spoken = strip_planning_note(turn.text)
+                if spoken != turn.text:
+                    emit(self.session_id, "planning_note_stripped", round=round_no)
+                return spoken
 
             results = []
             for call in turn.tool_calls:
@@ -226,6 +230,27 @@ class ConversationEngine:
         if not res.get("ok"):
             # Even the handoff failed: still end the call, the caller has been told to expect follow-up.
             self.state.mark_transferred()
+
+
+_ADDRESSED = re.compile(
+    r"\b(you|your|you'?re|i|i'?m|i'?d|i'?ll|i'?ve|we|we'?re|our|us|sure|okay|ok|yes|no|hi|hello|thanks|thank|sorry|"
+    r"of course|certainly|absolutely|happy|glad|welcome|great|alright|all right)\b",
+    re.I,
+)
+
+
+def strip_planning_note(text: str) -> str:
+    """Drop a leading planning note ("Need identity first.") before the real reply.
+
+    At low effort the model occasionally writes a terse note to itself as the
+    first paragraph. The prompt prevents this almost always (0/12 vs 12/12 in a
+    live probe); this is the deterministic backstop. Only a short first
+    paragraph that addresses nobody is removed, and only when a reply follows.
+    """
+    first, sep, rest = text.partition("\n\n")
+    if not sep or not rest.strip() or len(first.split()) > 15 or _ADDRESSED.search(first):
+        return text
+    return rest.strip()
 
 
 def _block_get(block: object, key: str) -> object:

@@ -144,9 +144,23 @@ def _slot_view(s: dict) -> dict:
     return {"slot_id": s["slot_id"], "provider": s["provider"], "when": s["spoken"], "start_local": s["start_local"]}
 
 
+OUTAGE_STEP = "backend"
+OUTAGE_NOTE = (
+    "The clinic system appears to be down (repeated failures). Do not call more tools now. Tell the caller "
+    "plainly that the system is having problems, that nothing was changed, and suggest calling back later. "
+    "Try again only if the caller asks."
+)
+
 NOT_VERIFIED = error(
     ErrorCode.NOT_VERIFIED,
     "The caller's identity is not verified. Collect their full name and date of birth, read them back, then call verify_patient.",
+)
+
+EMERGENCY_ACTIVE = error(
+    ErrorCode.EMERGENCY_ACTIVE,
+    "The caller described a possible emergency in this call, so appointments cannot be booked or changed now. "
+    "Do not offer to. Tell them again to call 911 (or 988 for a mental health crisis), and offer to have "
+    "front desk staff follow up later.",
 )
 
 AWAITING_INSTRUCTION = (
@@ -193,8 +207,27 @@ class ToolExecutor:
                 result = await handler(parsed, caller_affirmed)
             else:
                 result = await handler(parsed)
+        result = self._track_outage(name, result)
         self.state.log("tool_result", tool=name, ok=result.get("ok"), code=(result.get("error") or {}).get("code"))
         return result
+
+    def _track_outage(self, name: str, result: dict) -> dict:
+        """After repeated backend failures, tell the model to stop retrying.
+
+        Without this, the model retried every tool during an outage and kept
+        the caller waiting for 10 s or more. confirm_operation keeps its own
+        message: one retry there is safe (idempotency key) and can resolve a
+        lost response.
+        """
+        err = result.get("error") or {}
+        if err.get("code") != ErrorCode.BACKEND_FAILURE:
+            if result.get("ok"):
+                self.state.reset_failures(OUTAGE_STEP)
+            return result
+        if self.state.record_failure(OUTAGE_STEP) < 2 or name == "confirm_operation":
+            return result
+        err = {**err, "retryable": False, "message": err["message"] + " " + OUTAGE_NOTE}
+        return {**result, "error": err}
 
     # ------------------------------------------------------------ identity
 
@@ -329,6 +362,8 @@ class ToolExecutor:
     async def _book(self, inp: BookInput) -> dict:
         if not self.state.is_verified:
             return NOT_VERIFIED
+        if self.state.emergency_detected:
+            return EMERGENCY_ACTIVE
         slot = await self._available_slot(inp.slot_id)
         if isinstance(slot, BackendResult):
             return from_backend(slot)
@@ -344,6 +379,8 @@ class ToolExecutor:
     async def _reschedule(self, inp: RescheduleInput) -> dict:
         if not self.state.is_verified:
             return NOT_VERIFIED
+        if self.state.emergency_detected:
+            return EMERGENCY_ACTIVE
         appt = await self._owned_active_appointment(inp.appointment_id)
         if isinstance(appt, BackendResult):
             return from_backend(appt)
@@ -365,6 +402,8 @@ class ToolExecutor:
     async def _cancel(self, inp: CancelInput) -> dict:
         if not self.state.is_verified:
             return NOT_VERIFIED
+        if self.state.emergency_detected:
+            return EMERGENCY_ACTIVE
         appt = await self._owned_active_appointment(inp.appointment_id)
         if isinstance(appt, BackendResult):
             return from_backend(appt)

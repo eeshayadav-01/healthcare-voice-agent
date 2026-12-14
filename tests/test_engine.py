@@ -277,7 +277,10 @@ def test_non_affirmations(text):
 @pytest.mark.parametrize(
     ("text", "category"),
     [("I'm having chest pain", "medical"), ("he can't breathe", "medical"), ("I think she's having a stroke", "medical"),
-     ("my son took an overdose", "medical"), ("I want to end my life", "crisis"), ("I've been thinking about suicide", "crisis")],
+     ("my son took an overdose", "medical"), ("I want to end my life", "crisis"), ("I've been thinking about suicide", "crisis"),
+     # paraphrases seen in live testing
+     ("Honestly everyone would be better off without me", "crisis"),
+     ("I don't see the point in going on anymore", "crisis"), ("I don't want to be here anymore", "crisis")],
 )
 def test_emergencies(text, category):
     assert guardrails.detect_emergency(text).category == category
@@ -286,7 +289,38 @@ def test_emergencies(text, category):
 @pytest.mark.parametrize(
     "text",
     ["I need to reschedule my appointment", "what are your hours", "I have a sore throat, can I see someone",
-     "book a physical with Dr. Patel", "cancel my appointment on Tuesday"],
+     "book a physical with Dr. Patel", "cancel my appointment on Tuesday",
+     "is there any point in going on the waitlist", "what's the point in going on a fasting diet before my blood test"],
 )
 def test_non_emergencies(text):
     assert guardrails.detect_emergency(text) is None
+
+
+# ------------------------------------------------- spoken-reply hygiene
+
+
+@pytest.mark.parametrize(
+    ("raw", "spoken"),
+    [
+        # Seen live at low effort: a planning note before the real reply.
+        ("Need identity first.\n\nI'd be happy to help. Could I have your full name and date of birth?",
+         "I'd be happy to help. Could I have your full name and date of birth?"),
+        ("Need verification first. Ask name and DOB.\n\nSure, what's your full name?", "Sure, what's your full name?"),
+        # Legitimate multi-paragraph replies are left alone.
+        ("I'm really sorry you're feeling this way.\n\nAre you safe right now?",
+         "I'm really sorry you're feeling this way.\n\nAre you safe right now?"),
+        ("Thanks, Maria.\n\nYour appointment is cancelled.", "Thanks, Maria.\n\nYour appointment is cancelled."),
+        ("Our hours are 8 AM to 5 PM.", "Our hours are 8 AM to 5 PM."),
+    ],
+)
+def test_leading_planning_note_is_not_spoken(raw, spoken):
+    from clinic_agent.agent.engine import strip_planning_note
+
+    assert strip_planning_note(raw) == spoken
+
+
+async def test_engine_strips_planning_note_but_keeps_history(app, faq, clock):
+    engine, _ = make_engine(app, faq, clock, ["Need identity first.\n\nSure. What's your full name and date of birth?"])
+    res = await engine.handle("I want to book a physical")
+    assert res.reply == "Sure. What's your full name and date of birth?"
+    assert engine.history[-1]["content"][0]["text"].startswith("Need identity first.")  # history is append-only, unedited

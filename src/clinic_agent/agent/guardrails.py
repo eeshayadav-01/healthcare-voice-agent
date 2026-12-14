@@ -23,6 +23,9 @@ from dataclasses import dataclass
 _CRISIS = [
     r"\bkill(ing)? myself\b", r"\bsuicid", r"\bend (my|it all)\b.*\blife\b", r"\bend it all\b",
     r"\bwant to die\b", r"\bhurt(ing)? myself\b", r"\bself[- ]harm",
+    # Common paraphrases (added after live testing; the LLM is the backstop for the rest).
+    r"\bbetter off without me\b", r"\b(no|any|the) point (in )?(living|being alive|going on)\b(?! (the|a|an|with|to|at|for)\b)",
+    r"\bdon'?t want to (live|be alive|be here anymore)\b",
 ]
 _MEDICAL = [
     r"\bchest pain", r"\bchest (is )?(tight|pressure|hurts)", r"\bheart attack", r"\bstroke\b",

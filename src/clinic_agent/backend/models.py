@@ -30,6 +30,7 @@ class ErrorCode(StrEnum):
     IDEMPOTENCY_CONFLICT = "IDEMPOTENCY_CONFLICT"
     VALIDATION_ERROR = "VALIDATION_ERROR"
     BACKEND_FAILURE = "BACKEND_FAILURE"
+    EMERGENCY_ACTIVE = "EMERGENCY_ACTIVE"  # conversation-level only (executor); the backend never raises it
 
 
 HTTP_STATUS: dict[ErrorCode, int] = {

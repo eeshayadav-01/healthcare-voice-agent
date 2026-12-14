@@ -308,6 +308,27 @@ async def test_cannot_cancel_already_cancelled(executor, service):
     assert code(await executor.execute("cancel_appointment", {"appointment_id": 1})) == "APPOINTMENT_NOT_FOUND"
 
 
+async def test_repeated_backend_failures_tell_the_model_to_stop_retrying(app, faq, clock):
+    # Found in live testing: during an outage the model retried every tool and
+    # one caller turn took over 10 s before it apologised.
+    from clinic_agent.web.server import FaultSwitch
+
+    switch = FaultSwitch(httpx.ASGITransport(app=app))
+    switch.down = True
+    ex = make_executor(app, faq, clock, transport=switch)
+    first = await ex.execute("verify_patient", MARIA_1)
+    assert code(first) == "BACKEND_FAILURE" and "appears to be down" not in first["error"]["message"]
+    second = await ex.execute("find_slots", {"visit_type": "follow_up", "start_date": str(REF_DATE), "end_date": str(SEARCH_END)})
+    assert code(second) == "BACKEND_FAILURE"
+    assert "appears to be down" in second["error"]["message"] and second["error"]["retryable"] is False
+
+    switch.down = False  # recovery resets the streak
+    assert (await ex.execute("find_slots", {"visit_type": "follow_up", "start_date": str(REF_DATE), "end_date": str(SEARCH_END)}))["ok"]
+    switch.down = True
+    again = await ex.execute("verify_patient", MARIA_1)
+    assert "appears to be down" not in again["error"]["message"]
+
+
 # ------------------------------------------------- safety and handoff
 
 
@@ -317,6 +338,28 @@ async def test_emergency_blocks_pending_mutation(executor, service, conn):
     executor.state.flag_emergency()
     result = await executor.execute("confirm_operation", {"operation_id": op["operation_id"]}, caller_affirmed=True)
     assert code(result) == "STALE_CONFIRMATION"
+    assert booked_count(conn, 1) == 1
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("book_appointment", {"slot_id": None, "visit_type": "sick_visit"}),
+        ("reschedule_appointment", {"appointment_id": 1, "new_slot_id": None}),
+        ("cancel_appointment", {"appointment_id": 1}),
+    ],
+)
+async def test_no_new_proposals_after_an_emergency(executor, service, conn, tool, args):
+    # Found in live testing: after the fixed 911 reply, "book it anyway" led the
+    # model to make a fresh proposal and ask "Shall I go ahead?".
+    await executor.execute("verify_patient", MARIA_1)
+    executor.state.flag_emergency()
+    slot = free_slot_ids(service)[0]
+    args = {k: (slot if v is None else v) for k, v in args.items()}
+    result = await executor.execute(tool, args)
+    assert code(result) == "EMERGENCY_ACTIVE"
+    assert "911" in result["error"]["message"]
+    assert executor.state.pending is None
     assert booked_count(conn, 1) == 1
 
 

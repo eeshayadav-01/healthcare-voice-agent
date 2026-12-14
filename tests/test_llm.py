@@ -48,12 +48,14 @@ async def test_request_shape_and_tool_use_parsing():
     body = seen["body"]
     assert body["model"] == "claude-opus-5-5"
     assert body["output_config"] == {"effort": "low"}
-    assert body["cache_control"] == {"type": "ephemeral"}
+    assert body["cache_control"] == {"type": "ephemeral"}  # conversation tail, per session
+    # Explicit breakpoint after tools + system, shared by every conversation (found in live cost data).
+    assert body["system"][-1]["cache_control"] == {"type": "ephemeral"}
     assert body["fallbacks"] == "default" and "server-side-fallback-2026-07-01" in seen["beta"]
     assert "thinking" not in body  # adaptive by default on this model
     assert turn.stop_reason == "tool_use"
     assert turn.tool_calls[0].name == "list_providers"
-    assert turn.usage == {"input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 3}
+    assert turn.usage == {"input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 3, "cache_write_tokens": 0}
 
 
 async def test_text_reply():
