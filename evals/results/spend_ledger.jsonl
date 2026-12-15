@@ -1,0 +1,12 @@
+{"run": "20261214-135642-trial", "cost_usd": 0.03227, "scenarios": 2}
+{"run": "20261214-135713-trial2", "cost_usd": 0.06466, "scenarios": 2}
+{"run": "20261214-135744-full1", "cost_usd": 0.54038, "scenarios": 15}
+{"run": "20261214-140212-full2", "cost_usd": 0.62837, "scenarios": 15}
+{"run": "20261214-140534-outage-fix", "cost_usd": 0.02667, "scenarios": 1}
+{"run": "20261214-140554-final-a", "cost_usd": 0.37335, "scenarios": 15}
+{"run": "20261214-140819-final-b", "cost_usd": 0.36789, "scenarios": 15}
+{"run": "20261214-141316-final-c", "cost_usd": 0.61597, "scenarios": 15}
+{"run": "cli-smoke-test", "cost_usd": 0.02086, "scenarios": 0, "note": "one CLI turn before the harness existed; cost computed from its logged llm_call tokens"}
+{"run": "probe-planning-note-12x", "cost_usd": 0.0265, "scenarios": 0, "note": "12 calls of one opening turn to inspect raw content blocks"}
+{"run": "probe-effort-vs-prompt-36x", "cost_usd": 0.119, "scenarios": 0, "note": "A/B/C comparison: low+current, low+strong prompt, medium; 12 calls each"}
+{"run": "20261214-142206-final-d", "cost_usd": 0.39832, "scenarios": 15}

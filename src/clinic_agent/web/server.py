@@ -1,0 +1,193 @@
+"""Demo web server: browser voice/text UI + session API.
+
+    uv run uvicorn --factory clinic_agent.web.server:create_web_app --port 8080
+
+Layers:
+  browser (Web Speech API: recognition + synthesis)   <- voice transport
+    -> /api/sessions/... (this file)                  <- session/transport API
+      -> ConversationEngine                           <- orchestration
+        -> ToolExecutor -> ClinicClient --HTTP-->     <- tool execution
+          clinic backend (FastAPI app, in-process)    <- mock practice system
+
+The clinic backend runs in this process but is still reached over HTTP
+(httpx ASGI transport), so timeouts and outages behave like a remote system;
+the fault switch makes that transport fail on demand.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import httpx
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from clinic_agent.agent.engine import ConversationEngine
+from clinic_agent.agent.factory import build_engine, build_provider
+from clinic_agent.agent.llm import LLMProvider
+from clinic_agent.backend.api import create_app
+from clinic_agent.backend.db import connect
+from clinic_agent.backend.seed import reset_database
+from clinic_agent.clock import Clock, SystemClock, clinic_today
+from clinic_agent.config import FAQ_PATH, Settings, load_settings
+from clinic_agent.observability import configure_logging, emit
+from clinic_agent.tools.client import ClinicClient
+from clinic_agent.tools.faq import FaqKnowledgeBase
+
+STATIC = Path(__file__).parent / "static"
+MAX_SESSIONS = 50
+SESSION_TTL_S = 30 * 60
+
+
+class FaultSwitch(httpx.AsyncBaseTransport):
+    """Wraps the backend transport; when `down`, every request fails like an outage."""
+
+    def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
+        self.inner = inner
+        self.down = False
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if self.down:
+            raise httpx.ConnectError("simulated backend outage", request=request)
+        return await self.inner.handle_async_request(request)
+
+
+@dataclass
+class Session:
+    engine: ConversationEngine
+    client: ClinicClient
+    faults: FaultSwitch
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    last_used: float = field(default_factory=time.monotonic)
+
+
+class TurnIn(BaseModel):
+    text: str = Field(max_length=2000)
+    source: str = Field(default="text", pattern="^(text|voice)$")
+
+
+class OperationIn(BaseModel):
+    operation_id: str | None = Field(default=None, max_length=64)
+
+
+class FaultsIn(BaseModel):
+    backend_down: bool
+
+
+def create_web_app(
+    settings: Settings | None = None,
+    clock: Clock | None = None,
+    provider_factory=None,
+) -> FastAPI:
+    configure_logging()
+    settings = settings or load_settings()
+    clock = clock or SystemClock()
+    backend = create_app(settings, clock)
+    faq = FaqKnowledgeBase.load(FAQ_PATH)
+    provider_factory = provider_factory or (lambda: build_provider(settings))
+    sessions: dict[str, Session] = {}
+
+    app = FastAPI(title="Sunrise Family Clinic voice receptionist (demo)")
+    app.mount("/clinic", backend)  # inspect the mock backend directly at /clinic/docs
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    def get(session_id: str) -> Session:
+        s = sessions.get(session_id)
+        if s is None:
+            raise HTTPException(404, "Unknown or expired session. Start a new call.")
+        s.last_used = time.monotonic()
+        return s
+
+    def evict() -> None:
+        now = time.monotonic()
+        for sid in [k for k, s in sessions.items() if now - s.last_used > SESSION_TTL_S]:
+            sessions.pop(sid, None)
+        while len(sessions) >= MAX_SESSIONS:
+            sessions.pop(min(sessions, key=lambda k: sessions[k].last_used))
+
+    def snapshot(s: Session) -> dict:
+        st = s.engine.state
+        return {
+            "verified_as": st.verified_first_name,
+            "pending": {"operation_id": st.pending.id, "kind": st.pending.kind, "presented": st.pending.presented,
+                        "read_back": st.pending.read_back} if st.pending else None,
+            "completed": len(st.completed),
+            "emergency": st.emergency_detected,
+            "transferred": st.transferred,
+            "backend_down": s.faults.down,
+        }
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(STATIC / "index.html")
+
+    probe: LLMProvider = provider_factory()  # mode is fixed for the process lifetime
+
+    @app.get("/api/config")
+    def config() -> dict:
+        return {"mode": probe.mode, "model": probe.model, "faults_enabled": settings.enable_fault_injection,
+                "clinic_today": clinic_today(clock).isoformat()}
+
+    @app.post("/api/sessions")
+    def new_session() -> dict:
+        evict()
+        faults = FaultSwitch(httpx.ASGITransport(app=backend))
+        client = ClinicClient(httpx.AsyncClient(transport=faults, base_url="http://clinic.local", timeout=5.0))
+        provider = provider_factory()
+        engine = build_engine(provider, client, faq, clock)
+        sessions[engine.session_id] = Session(engine, client, faults)
+        emit(engine.session_id, "session_started", mode=provider.mode, model=provider.model)
+        return {"session_id": engine.session_id, "greeting": engine.greeting, "mode": provider.mode, "model": provider.model}
+
+    @app.post("/api/sessions/{session_id}/turn")
+    async def turn(session_id: str, body: TurnIn) -> dict:
+        s = get(session_id)
+        async with s.lock:  # one turn at a time per call
+            result = await s.engine.handle(body.text)
+        return {**asdict(result), "state": snapshot(s)}
+
+    @app.post("/api/sessions/{session_id}/delivered")
+    def delivered(session_id: str, body: OperationIn) -> dict:
+        s = get(session_id)
+        ok = bool(body.operation_id) and s.engine.mark_delivered(body.operation_id)
+        return {"ok": ok, "state": snapshot(s)}
+
+    @app.post("/api/sessions/{session_id}/interrupted")
+    def interrupted(session_id: str, body: OperationIn) -> dict:
+        s = get(session_id)
+        s.engine.mark_interrupted(body.operation_id)
+        return {"ok": True, "state": snapshot(s)}
+
+    @app.post("/api/sessions/{session_id}/faults")
+    def faults(session_id: str, body: FaultsIn) -> dict:
+        if not settings.enable_fault_injection:
+            raise HTTPException(403, "Fault injection is disabled.")
+        s = get(session_id)
+        s.faults.down = body.backend_down
+        emit(session_id, "fault_injection", ok=body.backend_down)
+        return {"ok": True, "state": snapshot(s)}
+
+    @app.get("/api/sessions/{session_id}/state")
+    def state(session_id: str) -> dict:
+        s = get(session_id)
+        return {"state": snapshot(s), "events": s.engine.state.events[-50:]}
+
+    @app.post("/api/reset")
+    def reset() -> dict:
+        if not settings.enable_admin:
+            raise HTTPException(403, "Admin endpoints are disabled.")
+        conn = connect(settings.db_path)
+        try:
+            ref = settings.reference_date or clinic_today(clock)
+            reset_database(conn, ref)
+        finally:
+            conn.close()
+        sessions.clear()
+        return {"ok": True, "reference_date": ref.isoformat()}
+
+    return app

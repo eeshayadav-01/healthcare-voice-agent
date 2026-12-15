@@ -1,0 +1,31 @@
+[project]
+name = "clinic-agent"
+version = "0.1.0"
+description = "Conversational voice AI receptionist for a fictional clinic (portfolio project, synthetic data only)"
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+# Exact pins for direct dependencies; uv.lock pins the full transitive tree.
+# Voice uses the browser Web Speech API, so no Pipecat (and no anthropic<2 pin).
+dependencies = [
+    "fastapi==0.166.0",
+    "uvicorn==0.56.0",
+    "pydantic==2.14.4",
+    "httpx==0.29.0",
+    "pyyaml==6.0.4",
+    "python-dotenv==1.2.4",
+    "anthropic==2.21.0",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/clinic_agent"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
