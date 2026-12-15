@@ -10,3 +10,5 @@
 {"run": "probe-planning-note-12x", "cost_usd": 0.0265, "scenarios": 0, "note": "12 calls of one opening turn to inspect raw content blocks"}
 {"run": "probe-effort-vs-prompt-36x", "cost_usd": 0.119, "scenarios": 0, "note": "A/B/C comparison: low+current, low+strong prompt, medium; 12 calls each"}
 {"run": "20261214-142206-final-d", "cost_usd": 0.39832, "scenarios": 15}
+{"run": "manual-browser-2026-12-14", "cost_usd": 0.6321, "scenarios": 0, "note": "manual Chrome testing by the project owner, 10 calls / 175 model calls; cost computed from logged llm_call tokens; report in evals/manual/2026-12-14-browser-session.md"}
+{"run": "manual-scripted-2026-12-14", "cost_usd": 0.12678, "scenarios": 0, "note": "Claude-driven text turns through the live web API, 8 calls / 31 model calls (partial; continued next day); cost from logged llm_call tokens"}

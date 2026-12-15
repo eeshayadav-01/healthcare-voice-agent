@@ -38,6 +38,28 @@ def test_register_then_verify_and_reject_duplicate(service):
     assert code_of(service.register_patient, "test", "PERSON", date(1999, 9, 9), "555-0199") == ErrorCode.PATIENT_ALREADY_EXISTS
 
 
+@pytest.mark.xfail(strict=True, reason="Known defect (code review finding 4): registration and verification normalise names differently. Fix in CP6.")
+@pytest.mark.parametrize(("first", "last"), [("Mary-Ann", "Smith"), ("Mary", "Ann Smith"), ("Mary Ann", "Smith.")])
+def test_register_rejects_a_name_that_verifies_as_an_existing_patient(service, first, last):
+    # Verification compares normalised full names, so registration must too.
+    service.register_patient("Mary Ann", "Smith", date(1980, 1, 1), "555-0150")
+    code = code_of(service.register_patient, first, last, date(1980, 1, 1), "555-0151")
+    assert code == ErrorCode.PATIENT_ALREADY_EXISTS
+
+
+@pytest.mark.xfail(strict=True, reason="Known defect (code review finding 4): registration and verification normalise names differently. Fix in CP6.")
+def test_verify_refuses_when_several_records_match_name_and_dob(service, conn):
+    # Records that bypassed registration (imports, staff entry) can still collide;
+    # verification must not pick one of them.
+    conn.executemany(
+        "INSERT INTO patients (first_name, last_name, dob, phone, created_at) VALUES (?, ?, '1980-01-01', ?, ?)",
+        [("Mary Ann", "Smith", "555-0150", "2026-01-01T00:00:00+00:00"),
+         ("Mary-Ann", "Smith", "555-0151", "2026-01-01T00:00:00+00:00")],
+    )
+    with pytest.raises(ClinicError):
+        service.verify_patient("Mary-Ann Smith", date(1980, 1, 1))
+
+
 # ---------------------------------------------------------------- providers
 
 

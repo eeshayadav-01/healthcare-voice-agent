@@ -156,6 +156,65 @@ async def test_correction_supersedes_pending_proposal(app, faq, clock, service, 
     assert res.tool_calls[-1]["code"] == "STALE_CONFIRMATION"
 
 
+# ------------------------------------------------- read-back binding
+# A "yes" may only confirm a read-back the caller actually heard, and only
+# as the answer to it. The transport is played faithfully here: like the
+# browser, it reports every reply that carries awaiting_confirmation as
+# delivered once it has been fully spoken.
+
+
+def deliver(engine, res):
+    if res.awaiting_confirmation:
+        engine.mark_delivered(res.awaiting_confirmation)
+
+
+@pytest.mark.xfail(strict=True, reason="Known defect (code review finding 1-2): read-back not bound to the next caller turn. Fix in CP6.")
+async def test_unrelated_reply_does_not_stand_in_for_an_interrupted_read_back(app, faq, clock, service, conn):
+    engine, _ = make_engine(app, faq, clock, [])
+    before = booked_count(conn)
+    await propose(engine, service, conn)  # caller barged in: the read-back is never delivered
+    op = pending_id(engine)
+    engine.provider.script += ["We're at 120 Main Street, with free parking behind the building."]
+    deliver(engine, await engine.handle("Sorry, what's your address"))
+    engine.provider.script += [[("confirm_operation", {"operation_id": op})], "Booked."]
+    res = await engine.handle("yes")
+    assert res.tool_calls[-1]["ok"] is False
+    assert booked_count(conn) == before
+
+
+@pytest.mark.xfail(strict=True, reason="Known defect (code review finding 1-2): read-back not bound to the next caller turn. Fix in CP6.")
+async def test_proposal_whose_reply_omits_the_read_back_cannot_be_confirmed(app, faq, clock, service, conn):
+    engine, _ = make_engine(app, faq, clock, [])
+    before = booked_count(conn)
+    slot = free_slot_ids(service)[0]
+    engine.provider.script += [
+        [("verify_patient", MARIA_1)],
+        [("book_appointment", {"slot_id": slot, "visit_type": "follow_up"})],
+        "Before I book that, is this about a new problem?",  # no provider, day or time spoken
+    ]
+    deliver(engine, await engine.handle("Maria Garcia, March 14 1985, a follow-up Monday at 8 please"))
+    op = pending_id(engine)
+    engine.provider.script += [[("confirm_operation", {"operation_id": op})], "Booked."]
+    res = await engine.handle("yes")
+    assert res.tool_calls[-1]["ok"] is False
+    assert booked_count(conn) == before
+
+
+@pytest.mark.xfail(strict=True, reason="Known defect (code review finding 1-2): read-back not bound to the next caller turn. Fix in CP6.")
+async def test_yes_to_a_later_question_does_not_confirm_an_earlier_read_back(app, faq, clock, service, conn):
+    engine, _ = make_engine(app, faq, clock, [])
+    before = booked_count(conn)
+    await propose(engine, service, conn)
+    op = pending_id(engine)
+    engine.mark_delivered(op)  # the read-back was heard in full
+    engine.provider.script += ["There's free parking behind the building. Can I help with anything else?"]
+    deliver(engine, await engine.handle("Is there parking"))
+    engine.provider.script += [[("confirm_operation", {"operation_id": op})], "Booked."]
+    res = await engine.handle("yes")  # answers "anything else?", not the read-back
+    assert res.tool_calls[-1]["ok"] is False
+    assert booked_count(conn) == before
+
+
 # ---------------------------------------------------------- emergencies
 
 
@@ -271,6 +330,24 @@ def test_affirmations(text):
      "please find another time", "yeah I think not", "what about Friday", "I want to book"],
 )
 def test_non_affirmations(text):
+    assert not guardrails.is_affirmation(text)
+
+
+@pytest.mark.xfail(strict=True, reason="Known defect (code review finding 2): is_affirmation too permissive. Fix in CP6.")
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Start with a yes-word and contain no hedge word, but are not a yes to the read-back.
+        "Right, let me check my calendar",
+        "Okay let me think about it",
+        "Sure, let me grab a pen",
+        "Yeah I need to check with my wife first",
+        "OK so what's the parking like",  # speech recognition rarely adds the "?"
+        "Yes, the Thursday one at 3",  # adds details the read-back may not match
+        "Yes book it for my daughter",  # a different person
+    ],
+)
+def test_yes_word_followed_by_something_else_is_not_confirmation(text):
     assert not guardrails.is_affirmation(text)
 
 

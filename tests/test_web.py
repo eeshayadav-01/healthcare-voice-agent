@@ -83,6 +83,23 @@ async def test_outage_switch(web, script):
     assert r["tool_calls"][0]["code"] == "BACKEND_FAILURE" and r["state"]["backend_down"]
 
 
+@pytest.mark.xfail(strict=True, reason="Known defect (code review finding 3): /clinic backend mounted publicly. Fix in CP6.")
+async def test_clinic_backend_is_not_reachable_through_the_web_app(web, service, conn):
+    # The browser may only talk to the session API; the backend trusts any patient_id it is given.
+    r = await web.get("/clinic/patients/1/appointments")
+    assert r.status_code in (401, 403, 404)
+
+    before = booked_count(conn)
+    slot = free_slot_ids(service)[0]
+    r = await web.post(
+        "/clinic/appointments",
+        json={"patient_id": 2, "slot_id": slot, "visit_type": "follow_up"},
+        headers={"Idempotency-Key": "outsider-0001"},
+    )
+    assert r.status_code in (401, 403, 404)
+    assert booked_count(conn) == before
+
+
 async def test_unknown_session_and_validation(web):
     assert (await web.post("/api/sessions/nope/turn", json={"text": "hi"})).status_code == 404
     sid = await start(web)
