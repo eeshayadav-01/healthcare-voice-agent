@@ -20,6 +20,7 @@ import asyncio
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException
@@ -44,17 +45,36 @@ MAX_SESSIONS = 50
 SESSION_TTL_S = 30 * 60
 
 
+FaultMode = Literal["down", "lose_response", "slow"]
+BACKEND_TIMEOUT_S = 5.0
+SLOW_FAULT_S = 30.0  # longer than the client timeout
+
+
 class FaultSwitch(httpx.AsyncBaseTransport):
-    """Wraps the backend transport; when `down`, every request fails like an outage."""
+    """Wraps the backend transport and, when `down`, fails requests on demand.
+
+    Modes (CP7, for manual outage testing):
+      * down: the request never reaches the backend (connection refused);
+      * lose_response: the backend handles it, then the response is lost, so
+        a mutation may have been written without the agent knowing;
+      * slow: the backend never answers in time (client timeout).
+    """
 
     def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
         self.inner = inner
         self.down = False
+        self.mode: FaultMode = "down"
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        if self.down:
-            raise httpx.ConnectError("simulated backend outage", request=request)
-        return await self.inner.handle_async_request(request)
+        if not self.down:
+            return await self.inner.handle_async_request(request)
+        if self.mode == "lose_response":
+            await self.inner.handle_async_request(request)
+            raise httpx.ReadTimeout("simulated lost response", request=request)
+        if self.mode == "slow":
+            await asyncio.sleep(SLOW_FAULT_S)
+            return await self.inner.handle_async_request(request)
+        raise httpx.ConnectError("simulated backend outage", request=request)
 
 
 @dataclass
@@ -77,6 +97,7 @@ class OperationIn(BaseModel):
 
 class FaultsIn(BaseModel):
     backend_down: bool
+    mode: FaultMode = "down"
 
 
 def create_web_app(
@@ -121,7 +142,10 @@ def create_web_app(
             "completed": len(st.completed),
             "emergency": st.emergency_detected,
             "transferred": st.transferred,
+            "unresolved": {"operation_id": st.unresolved.id, "kind": st.unresolved.kind,
+                           "outcome_unknown": st.unresolved.outcome_unknown} if st.unresolved else None,
             "backend_down": s.faults.down,
+            "fault_mode": s.faults.mode,
         }
 
     @app.get("/")
@@ -139,7 +163,10 @@ def create_web_app(
     def new_session() -> dict:
         evict()
         faults = FaultSwitch(httpx.ASGITransport(app=backend))
-        client = ClinicClient(httpx.AsyncClient(transport=faults, base_url="http://clinic.local", timeout=5.0))
+        client = ClinicClient(
+            httpx.AsyncClient(transport=faults, base_url="http://clinic.local", timeout=BACKEND_TIMEOUT_S),
+            timeout_s=BACKEND_TIMEOUT_S,
+        )
         provider = provider_factory()
         engine = build_engine(provider, client, faq, clock)
         sessions[engine.session_id] = Session(engine, client, faults)
@@ -171,7 +198,8 @@ def create_web_app(
             raise HTTPException(403, "Fault injection is disabled.")
         s = get(session_id)
         s.faults.down = body.backend_down
-        emit(session_id, "fault_injection", ok=body.backend_down)
+        s.faults.mode = body.mode
+        emit(session_id, "fault_injection", ok=body.backend_down, mode=body.mode)
         return {"ok": True, "state": snapshot(s)}
 
     @app.get("/api/sessions/{session_id}/state")

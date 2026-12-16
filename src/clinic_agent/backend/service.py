@@ -248,6 +248,19 @@ class ClinicService:
 
         return self._idempotent(idempotency_key, "cancel", patient_id, {"appointment_id": appointment_id}, op)
 
+    def get_operation(self, idempotency_key: str, patient_id: int) -> dict:
+        """Whether the mutation with this key committed, for the patient it belongs to.
+
+        Lets the agent settle a commit whose response was lost (CP7) without
+        sending the mutation again. Another patient's key reads as not found.
+        """
+        row = self.conn.execute(
+            "SELECT kind, patient_id, result_json FROM operations WHERE idempotency_key = ?", (idempotency_key,)
+        ).fetchone()
+        if row is None or row["patient_id"] != patient_id:
+            return {"found": False}
+        return {"found": True, "kind": row["kind"], "result": json.loads(row["result_json"])}
+
     # ------------------------------------------------------------------ handoffs
 
     def record_handoff(self, *, session_id: str, reason: str, summary: dict) -> dict:

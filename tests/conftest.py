@@ -97,7 +97,9 @@ class FaultyTransport(httpx.AsyncBaseTransport):
 def make_executor(app, faq, clock, transport: httpx.AsyncBaseTransport | None = None) -> ToolExecutor:
     transport = transport or httpx.ASGITransport(app=app)
     client = ClinicClient(httpx.AsyncClient(transport=transport, base_url="http://clinic.local"))
-    return ToolExecutor(client, SessionState(), faq, clock)
+    executor = ToolExecutor(client, SessionState(), faq, clock)
+    executor.retry_delay_s = 0  # the automatic commit retry waits briefly in real calls
+    return executor
 
 
 @pytest.fixture

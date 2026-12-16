@@ -4,9 +4,14 @@ Two decisions are too important to leave to the model:
 
 * Emergencies. A keyword pre-check answers immediately with a fixed script
   (no LLM latency, no chance of the model "helping" with symptoms). It errs
-  towards escalating: a false positive costs one extra sentence, a false
-  negative could cost far more. The LLM is also told to escalate anything this
-  list misses.
+  towards escalating, but a false positive is not cheap: it also stops
+  scheduling for the rest of the call. So the few words that are common in
+  routine requests ("stroke", "poison", "emergency") only count outside
+  clearly historical, benign or administrative phrases (CP7). The model
+  reports anything this list misses with `report_emergency`, which locks
+  scheduling the same way.
+* Requests for a person. `is_handoff_request` lets a handoff be recorded
+  without first asking the caller (CP7); without it the caller is asked.
 * Explicit confirmation. `is_affirmation` decides whether this utterance
   authorises the pending proposal whose read-back the caller just heard. It
   is computed from the transcript, never from LLM arguments, and only an
@@ -28,12 +33,37 @@ _CRISIS = [
     r"\bdon'?t want to (live|be alive|be here anymore)\b",
 ]
 _MEDICAL = [
-    r"\bchest pain", r"\bchest (is )?(tight|pressure|hurts)", r"\bheart attack", r"\bstroke\b",
+    r"\bchest pain", r"\bchest (is )?(tight|pressure|hurts)", r"\bheart attack",
     r"\b(can'?t|cannot|can not|struggling to|hard to|trouble) breath", r"\bnot breathing\b", r"\bshort(ness)? of breath",
     r"\bunconscious\b", r"\bpassed out\b", r"\bunresponsive\b", r"\bfaint(ed|ing)\b",
     r"\bseizure", r"\boverdos", r"\bbleeding (heavily|a lot|badly|won'?t stop)", r"\bsevere bleeding",
     r"\b(face|arm) (is )?(drooping|numb)", r"\bslurred speech", r"\banaphyla", r"\bthroat (is )?(closing|swelling)",
-    r"\bsevere allergic", r"\bpoison", r"\bemergency\b",
+    r"\bsevere allergic",
+    # Matched only after _ROUTINE phrases are removed (manual test issue 4).
+    r"\bstrokes?\b", r"\bpoison",
+    # "Emergency" counts only when the caller says this is one.
+    r"\b(it'?s|it is|this is|that'?s|that is|there'?s|there is|there'?s been|we have|we'?ve got|i have|i'?m having|having) "
+    r"an? (real |medical |serious )?emergency\b(?! (contact|room|department|line|number|appointments?|visits?|slots?))",
+    r"\bmedical emergency\b", r"^\W*emergency\W*$",
+]
+# Phrases in which those words are routine, removed before matching. Only
+# clearly past events count as history: "had a stroke this morning" or "last
+# week" still escalates. A current emergency in the same sentence ("after my
+# stroke last year ... I think I'm having another stroke") still matches.
+_PAST = (
+    r"(last (year|month|spring|summer|fall|autumn|winter)|in (19|20)\d\d|"
+    r"(\d+|a|an|one|two|three|four|five|six|several|a few|a couple of) (years?|months?) ago|years ago|a while (ago|back)|"
+    r"as a (child|kid))"
+)
+_ROUTINE = [
+    rf"\b(after|since|from|following) (my|his|her|their|a|the) (previous |last |old |earlier |past |first )?strokes?\b",
+    r"\b(history of|previous|prior|old|past|earlier) (a )?strokes?\b",
+    rf"\b(had|has had|have had|suffered) (a |two |several )?(minor |mini |small |mild |little )?strokes? {_PAST}",
+    rf"\b(my|his|her|their) strokes? {_PAST}",
+    r"\bstroke (survivor|rehab|rehabilitation|recovery|follow[- ]?up)\b",
+    r"\bpoison (ivy|oak|sumac)\b", r"\bfood poisoning\b",
+    r"\b(not|isn'?t|is not|wasn'?t|was not|nothing like|no) (an? |really an? )?(real |medical )?emergency\b",
+    r"\bdon'?t think (it'?s|this is|that'?s) an? (real |medical )?emergency\b",
 ]
 
 
@@ -56,12 +86,48 @@ MEDICAL_REPLY = (
 
 
 def detect_emergency(text: str) -> Emergency | None:
-    t = text.lower()
+    t = text.lower().replace("\u2019", "'")
     if any(re.search(p, t) for p in _CRISIS):
         return Emergency("crisis", CRISIS_REPLY)
-    if any(re.search(p, t) for p in _MEDICAL):
+    for p in _ROUTINE:
+        t = re.sub(p, " ", t)
+    if any(re.search(p, t.strip()) for p in _MEDICAL):
         return Emergency("medical", MEDICAL_REPLY)
     return None
+
+
+def emergency_reply(category: str) -> str:
+    return CRISIS_REPLY if category == "crisis" else MEDICAL_REPLY
+
+
+# ------------------------------------------------------ requests for a person
+
+# Asking for a person is consent to a handoff. A miss only costs the caller
+# one consent question; a false match only matters if the model also decides
+# to hand off in that turn or the next.
+_PERSON = (
+    r"(?:a |an |the |some |your |one of your )?(?:real |live |actual |human )?"
+    r"(?:person|human(?: being)?|someone|somebody|anyone|anybody|staff(?: member)?|receptionist|"
+    r"front desk|front office|operator|representative|rep|agent|manager|nurse)\b"
+)
+_HANDOFF = [
+    rf"\b(?:talk|speak|chat) (?:to|with) {_PERSON}",
+    r"\b(?:transfer|connect|put) me\b",
+    rf"\b(?:get|reach) {_PERSON}",
+    r"\bhave (?:someone|somebody|a person|staff|the front desk|a nurse|the office) (?:call|ring|contact|get back to) me\b",
+    r"\b(?:want|need|like) (?:to (?:talk|speak) (?:to|with) )?(?:a |an )?(?:real|live|actual) (?:person|human)\b",
+    r"^(?:a |an |the )?(?:real |live )?(?:person|human|operator|representative|agent|receptionist|front desk|staff)"
+    r"(?: please)?$",
+]
+
+
+def is_handoff_request(text: str) -> bool:
+    """True when the caller's own words ask for a person (not a question about one)."""
+    t = re.sub(r"[^\w\s']+", " ", text.lower().replace("\u2019", "'"))
+    t = re.sub(r"\s+", " ", t).strip()
+    if t.startswith(("is this", "are you", "am i talking", "am i speaking")):
+        return False
+    return any(re.search(p, t) for p in _HANDOFF)
 
 
 # ------------------------------------------------------------ confirmation

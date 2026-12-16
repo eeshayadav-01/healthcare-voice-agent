@@ -8,10 +8,20 @@ HTTP requests to the FastAPI app in-memory (no server process needed).
 Every failure, whether network error, timeout, malformed response or backend
 error, comes back as a BackendResult with a code. Nothing is raised to the
 conversation layer, so a failed call can never be mistaken for success.
+
+A failure also says whether the request may have been written (CP7):
+`outcome_unknown` is False only when it certainly wasn't (the connection
+was never made, or the backend answered with an error, which rolls its
+transaction back). A timeout or a lost or unreadable response is unknown.
+
+The timeout is enforced here, around the whole request, as well as by
+httpx: httpx's own timeouts are applied by its network layer, so the
+in-process ASGI transport ignores them (PR #1 review, finding 7).
 """
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -28,41 +38,53 @@ class BackendResult:
     message: str = ""
     retryable: bool = False
     details: dict = field(default_factory=dict)
+    outcome_unknown: bool = False  # failures only: the request may have been written
 
     @classmethod
-    def failure(cls, message: str, *, retryable: bool = True) -> BackendResult:
-        return cls(ok=False, code=ErrorCode.BACKEND_FAILURE.value, message=message, retryable=retryable)
+    def failure(cls, message: str, *, retryable: bool = True, outcome_unknown: bool = False) -> BackendResult:
+        return cls(
+            ok=False, code=ErrorCode.BACKEND_FAILURE.value, message=message, retryable=retryable,
+            outcome_unknown=outcome_unknown,
+        )
+
+
+# The request certainly never reached the backend.
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
 
 class ClinicClient:
-    def __init__(self, http: httpx.AsyncClient) -> None:
+    def __init__(self, http: httpx.AsyncClient, timeout_s: float = 5.0) -> None:
         self.http = http
+        self.timeout_s = timeout_s
 
     @classmethod
     def for_url(cls, base_url: str, timeout: float = 5.0) -> ClinicClient:
-        return cls(httpx.AsyncClient(base_url=base_url, timeout=timeout))
+        return cls(httpx.AsyncClient(base_url=base_url, timeout=timeout), timeout_s=timeout)
 
     @classmethod
     def in_process(cls, app, timeout: float = 5.0) -> ClinicClient:
         transport = httpx.ASGITransport(app=app)
-        return cls(httpx.AsyncClient(transport=transport, base_url="http://clinic.local", timeout=timeout))
+        return cls(httpx.AsyncClient(transport=transport, base_url="http://clinic.local", timeout=timeout), timeout_s=timeout)
 
     async def aclose(self) -> None:
         await self.http.aclose()
 
     async def _request(self, method: str, path: str, **kwargs) -> BackendResult:
         try:
-            resp = await self.http.request(method, path, **kwargs)
-        except httpx.TimeoutException:
+            async with asyncio.timeout(self.timeout_s):
+                resp = await self.http.request(method, path, **kwargs)
+        except _NOT_SENT as exc:
+            return BackendResult.failure(f"Backend unreachable: {type(exc).__name__}.")
+        except (httpx.TimeoutException, TimeoutError):
             # For a mutation, a timeout is ambiguous: it may have committed.
             # Retrying with the same idempotency key resolves the ambiguity.
-            return BackendResult.failure("Backend request timed out.")
+            return BackendResult.failure("Backend request timed out.", outcome_unknown=True)
         except httpx.HTTPError as exc:
-            return BackendResult.failure(f"Backend unreachable: {type(exc).__name__}.")
+            return BackendResult.failure(f"Backend connection failed: {type(exc).__name__}.", outcome_unknown=True)
         try:
             body = resp.json()
         except ValueError:
-            return BackendResult.failure(f"Malformed backend response (HTTP {resp.status_code}).")
+            return BackendResult.failure(f"Malformed backend response (HTTP {resp.status_code}).", outcome_unknown=True)
         if isinstance(body, dict) and body.get("ok") is True and isinstance(body.get("data"), dict):
             return BackendResult(ok=True, data=body["data"])
         err = body.get("error") if isinstance(body, dict) else None
@@ -74,7 +96,7 @@ class ClinicClient:
                 retryable=bool(err.get("retryable", False)),
                 details=err.get("details", {}),
             )
-        return BackendResult.failure(f"Malformed backend response (HTTP {resp.status_code}).")
+        return BackendResult.failure(f"Malformed backend response (HTTP {resp.status_code}).", outcome_unknown=True)
 
     # Read operations
     async def verify_patient(self, full_name: str, dob: date) -> BackendResult:
@@ -113,6 +135,10 @@ class ClinicClient:
 
     async def get_slot(self, slot_id: int) -> BackendResult:
         return await self._request("GET", f"/slots/{slot_id}")
+
+    async def get_operation(self, idempotency_key: str, patient_id: int) -> BackendResult:
+        """Did the mutation with this idempotency key commit? (read-only)"""
+        return await self._request("GET", f"/operations/{idempotency_key}", params={"patient_id": patient_id})
 
     # Mutations (all carry an idempotency key)
     async def register_patient(self, first_name: str, last_name: str, dob: date, phone: str) -> BackendResult:

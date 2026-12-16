@@ -20,6 +20,16 @@ state decides what is currently permitted:
     cancels it. Authorization is valid for that one turn only.
   * completed: executed operation ids, so a repeated confirm can never execute
     twice (the backend's idempotency key is the second line of defence).
+  * unresolved (CP7): an appointment change whose commit failed twice. If the
+    failure happened after the request may have reached the backend
+    (`outcome_unknown`), it may have been made. Proposing the same change in a
+    later turn first checks whether it was, and otherwise reuses its
+    idempotency key, so a late first commit can only replay.
+  * in_flight (CP7): the operation whose commit request is on its way, so a
+    turn cut short by the deadline can say the outcome is unknown.
+  * handoff_requested_turn (CP7): the caller asked for a person, in their own
+    words; a handoff may then be recorded without asking first, in that turn
+    or the next. Otherwise a handoff is a proposal the caller must accept.
   * failures: per-step counters that drive "offer a human after 2 failures".
 """
 
@@ -32,7 +42,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Literal
 
-OperationKind = Literal["book", "reschedule", "cancel", "verify", "register"]
+OperationKind = Literal["book", "reschedule", "cancel", "verify", "register", "handoff"]
 IDENTITY_KINDS = ("verify", "register")
 
 
@@ -45,10 +55,17 @@ class PendingOperation:
     appointment_id: int | None = None
     visit_type: str | None = None
     identity: dict | None = None  # verify/register: the details as the caller gave them
+    handoff: dict | None = None  # handoff: the summary for staff (not read back; the caller consents to the handoff)
     id: str = field(default_factory=lambda: f"op_{uuid.uuid4().hex[:12]}")
     turn: int = 0  # caller turn in which it was proposed (and so read back)
     presented: bool = False
     authorized_turn: int | None = None
+    idempotency_key: str | None = None  # set when retrying an unresolved operation; defaults to id
+    outcome_unknown: bool = False  # unresolved only: the failed commit may have been written
+
+    @property
+    def key(self) -> str:
+        return self.idempotency_key or self.id
 
     @property
     def is_identity(self) -> bool:
@@ -63,6 +80,7 @@ class PendingOperation:
             "appointment_id": self.appointment_id,
             "visit_type": self.visit_type,
             "identity": self.identity,
+            "handoff_reason": (self.handoff or {}).get("reason"),
         }
         return hashlib.sha256(json.dumps(material, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -77,7 +95,11 @@ class SessionState:
     completed: dict[str, dict] = field(default_factory=dict)
     invalidated: dict[str, str] = field(default_factory=dict)
     failures: Counter[str] = field(default_factory=Counter)
+    unresolved: PendingOperation | None = None
+    in_flight: str | None = None
+    handoff_requested_turn: int | None = None
     emergency_detected: bool = False
+    emergency_category: str | None = None
     transferred: bool = False
     events: list[dict] = field(default_factory=list)
 
@@ -101,6 +123,7 @@ class SessionState:
         self.verified_patient_id = None
         self.verified_first_name = None
         self.invalidate_pending(reason)
+        self.drop_unresolved(reason)
 
     # ----------------------------------------------------------- operations
 
@@ -180,6 +203,45 @@ class SessionState:
         self.log("operation_completed", operation_id=self.pending.id, kind=self.pending.kind)
         self.pending = None
 
+    # ---------------------------------------------- failed commits (CP7)
+
+    def park_unresolved(self, outcome_unknown: bool) -> None:
+        """The pending change failed to commit even after the automatic retry.
+
+        It leaves `pending` (so it can't be confirmed again this turn) and is
+        kept for a retry the caller asks for later in the call.
+        """
+        assert self.pending is not None
+        op, self.pending = self.pending, None
+        op.outcome_unknown = op.outcome_unknown or outcome_unknown
+        self.unresolved = op
+        self.in_flight = None
+        self.log("operation_unresolved", operation_id=op.id, kind=op.kind, outcome_unknown=op.outcome_unknown)
+
+    def resolve_unresolved(self, outcome: dict) -> None:
+        """A later check found that the unresolved change did commit."""
+        assert self.unresolved is not None
+        op, self.unresolved = self.unresolved, None
+        self.completed[op.id] = outcome
+        self.log("operation_completed", operation_id=op.id, kind=op.kind, reconciled=True)
+
+    def drop_unresolved(self, reason: str) -> None:
+        if self.unresolved is not None:
+            self.log("unresolved_dropped", operation_id=self.unresolved.id, reason=reason)
+            self.unresolved = None
+
+    # ------------------------------------------------------ handoff (CP7)
+
+    def note_handoff_request(self) -> None:
+        """The caller asked for a person in this turn (from their words, never the model)."""
+        self.handoff_requested_turn = self.turn
+        self.log("handoff_requested")
+
+    @property
+    def handoff_requested(self) -> bool:
+        """A request counts in its own turn and the next (one clarifying question)."""
+        return self.handoff_requested_turn is not None and self.turn - self.handoff_requested_turn <= 1
+
     # --------------------------------------------------- recovery and safety
 
     def record_failure(self, step: str) -> int:
@@ -190,10 +252,11 @@ class SessionState:
     def reset_failures(self, step: str) -> None:
         self.failures.pop(step, None)
 
-    def flag_emergency(self) -> None:
+    def flag_emergency(self, category: str = "medical", source: str = "keywords") -> None:
         self.emergency_detected = True
+        self.emergency_category = category  # the latest one decides the script
         self.invalidate_pending("emergency")
-        self.log("emergency_detected")
+        self.log("emergency_detected", category=category, source=source)
 
     def mark_transferred(self) -> None:
         self.transferred = True

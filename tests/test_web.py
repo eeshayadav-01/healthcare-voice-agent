@@ -151,3 +151,17 @@ async def test_reset_is_refused_when_admin_is_disabled(db_path, clock):
     app = create_web_app(settings, clock, provider_factory=lambda: ScriptedProvider([]))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://demo") as c:
         assert (await c.post("/api/reset")).status_code == 403
+
+
+async def test_fault_modes_for_manual_outage_testing(web, script, service, conn):
+    # CP7: besides "down", a lost response (written, but the agent can't tell) and a hang.
+    sid = await start(web)
+    r = (await web.post(f"/api/sessions/{sid}/faults", json={"backend_down": True, "mode": "lose_response"})).json()
+    assert r["state"]["backend_down"] and r["state"]["fault_mode"] == "lose_response"
+    script += [[("list_providers", {})], "Our system is having trouble."]
+    r = await turn(web, sid, "Which doctors do you have?")
+    assert r["tool_calls"][0]["code"] == "BACKEND_FAILURE"
+    bad = await web.post(f"/api/sessions/{sid}/faults", json={"backend_down": True, "mode": "explode"})
+    assert bad.status_code == 422
+    r = (await web.post(f"/api/sessions/{sid}/faults", json={"backend_down": False})).json()
+    assert not r["state"]["backend_down"] and r["state"]["fault_mode"] == "down"

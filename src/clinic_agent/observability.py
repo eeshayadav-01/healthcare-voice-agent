@@ -21,7 +21,7 @@ log = logging.getLogger("clinic.events")
 _ALLOWED_KEYS = {
     "session_id", "event", "tool", "ok", "code", "latency_ms", "arg_keys", "round", "mode", "model",
     "stop_reason", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "served_by", "error_type", "operation_id",
-    "kind", "reason", "rounds", "tool_calls", "degraded", "emergency_category", "affirmed", "count",
+    "kind", "reason", "rounds", "tool_calls", "degraded", "emergency_category", "affirmed", "count", "source",
 }
 
 

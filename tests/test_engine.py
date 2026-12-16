@@ -312,7 +312,7 @@ async def test_runaway_tool_loop_is_capped(app, faq, clock):
 
 
 async def test_backend_outage_reaches_model_as_error(app, faq, clock):
-    transport = FaultyTransport(httpx.ASGITransport(app=app), "/patients/verify", "before")
+    transport = FaultyTransport(httpx.ASGITransport(app=app), "/patients/verify", "before", times=2)
     engine, provider = make_engine(app, faq, clock, [[("verify_patient", MARIA_1)]], transport=transport)
     res = await engine.handle("Maria Garcia, March 14 1985")
     assert res.tool_calls[0]["ok"] and res.awaiting_confirmation  # proposing makes no backend call

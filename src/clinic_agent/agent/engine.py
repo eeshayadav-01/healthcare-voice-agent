@@ -14,6 +14,12 @@ Per turn:
   4. on LLM failure, a deterministic fallback reply that never claims an
      unconfirmed outcome, and after repeated failures a recorded handoff.
 
+Since CP7 the app, not the model, also speaks the emergency script when the
+model calls `report_emergency`, and a call that ends with a recorded handoff
+never ends on a question: such a reply is replaced by a fixed closing. If the
+turn deadline cuts off a commit already sent, the caller is told the outcome
+is unknown (it may have been written), never that nothing happened.
+
 A reply carries `awaiting_confirmation` only when it is such a read-back. The
 transport calls `mark_delivered(operation_id)` once that reply has been fully
 shown or spoken, or `mark_interrupted` if the caller cut it off, which cancels
@@ -50,6 +56,13 @@ SORRY_HANDOFF = (
 )
 AFTER_TRANSFER = "Your request has been passed to our front desk staff, and they will follow up with you. Goodbye."
 EMPTY_INPUT = "Sorry, I didn't catch that. Could you say it again?"
+CHANGE_LABELS = {"book": "booking", "reschedule": "change to your appointment", "cancel": "cancellation"}
+# Tool results for a turn cut short (review finding 8: a commit may have landed).
+INTERRUPTED_UNKNOWN = (
+    "Interrupted while the change was being sent: it may or may not have been made. Do not say it succeeded or "
+    "that nothing changed. If the caller asks to try again, propose the same change again; the system will check first."
+)
+INTERRUPTED = "Interrupted before a result was received."
 
 # Told to the model (appended to the caller's message) when begin_turn or an
 # interruption cancelled a proposal, so it neither confirms a dead operation
@@ -88,6 +101,7 @@ class ConversationEngine:
         self.llm_failures = 0
         self.greeting = GREETING
         self._cancel_note: str | None = None
+        self._emergency: str | None = None  # category reported by the model in this turn
 
     @property
     def session_id(self) -> str:
@@ -135,10 +149,12 @@ class ConversationEngine:
             self._cancel_note = reason  # tell the model on the next real turn
             return TurnResult(EMPTY_INPUT, mode, 0)
         note = CANCEL_NOTES.get(reason or "")
+        if guardrails.is_handoff_request(text):
+            self.state.note_handoff_request()
 
         emergency = guardrails.detect_emergency(text)
         if emergency:
-            self.state.flag_emergency()
+            self.state.flag_emergency(emergency.category)
             emit(self.session_id, "emergency_escalation", emergency_category=emergency.category)
             # Keep the exchange in history so the model knows what was said.
             self.history.append({"role": "user", "content": text})
@@ -153,6 +169,7 @@ class ConversationEngine:
             content = text
         self.history.append({"role": "user", "content": content})
         calls: list[dict] = []
+        self._emergency = None
 
         try:
             reply = await asyncio.wait_for(self._tool_loop(calls), timeout=self.deadline_s)
@@ -161,8 +178,12 @@ class ConversationEngine:
             return await self._degraded(kind, completed_before, calls)
 
         self.llm_failures = 0
+        if self._emergency:
+            emit(self.session_id, "emergency_escalation", emergency_category=self._emergency, source="model")
+            return TurnResult(reply, mode, 0, emergency=self._emergency, tool_calls=calls)
         if not reply:
             return await self._degraded("empty_reply", completed_before, calls)
+        reply = self._no_question_if_ending(reply, completed_before)
         pending = self.state.pending
         read_back = pending is not None and pending.turn == self.state.turn and reply == pending.read_back
         return TurnResult(
@@ -216,6 +237,13 @@ class ConversationEngine:
                 })
             self.history.append({"role": "user", "content": results})
 
+            # An emergency the model recognised ends the turn with the fixed script.
+            if self.state.emergency_detected and any(c.name == "report_emergency" for c in turn.tool_calls):
+                self._emergency = self.state.emergency_category or "medical"
+                script = guardrails.emergency_reply(self._emergency)
+                self.history.append({"role": "assistant", "content": script})
+                return script
+
             # A new proposal ends the turn: the caller hears the read-back built
             # from validated data, so what they confirm is exactly what executes.
             read_back = self._new_proposal()
@@ -230,34 +258,70 @@ class ConversationEngine:
     async def _degraded(self, kind: str, completed_before: set[str], calls: list[dict]) -> TurnResult:
         self.llm_failures += 1
         emit(self.session_id, "llm_failure", error_type=kind, count=self.llm_failures)
-        self._close_dangling_tool_use()
+        # A commit request was on its way when the turn was cut short: it may
+        # have been written. Keep it for a checked retry, and say so.
+        unknown = None
+        if self.state.in_flight and self.state.pending is not None and self.state.pending.id == self.state.in_flight:
+            unknown = self.state.pending.kind
+            self.state.park_unresolved(outcome_unknown=True)
+        self.state.in_flight = None
+        self._close_dangling_tool_use(commit_unknown=unknown is not None)
 
         # If a change committed before the failure, say so from trusted state,
         # never from the model, so the caller isn't left guessing (or rebooking).
         new = [self.state.completed[k] for k in self.state.completed if k not in completed_before]
         if new:
             reply = f"{_describe_outcome(new[-1])} Is there anything else I can help with?"
+        elif unknown is not None and self.llm_failures < MAX_LLM_FAILURES:
+            reply = (
+                f"I'm sorry, I'm having trouble on my end, and I couldn't confirm whether your "
+                f"{CHANGE_LABELS.get(unknown, 'change')} went through. If you'd like, ask me to check again in a moment."
+            )
         elif self.llm_failures >= MAX_LLM_FAILURES:
             await self._record_failure_handoff(kind)
             reply = SORRY_HANDOFF
         else:
             reply = SORRY_RETRY
+        reply = self._no_question_if_ending(reply, completed_before)
         self.history.append({"role": "assistant", "content": reply})
         return TurnResult(reply, self.provider.mode, 0, degraded=True, ended=self.state.transferred, tool_calls=calls)
 
-    def _close_dangling_tool_use(self) -> None:
-        """Keep history valid: every tool_use must be answered by a tool_result."""
+    def _no_question_if_ending(self, reply: str, completed_before: set[str]) -> str:
+        """A recorded handoff ends the call, so its last reply must not ask anything.
+
+        Such a reply is replaced by the fixed closing, keeping (from trusted
+        state) any change completed in this turn.
+        """
+        if not self.state.transferred or "?" not in reply:
+            return reply
+        emit(self.session_id, "closing_replaced")
+        new = [self.state.completed[k] for k in self.state.completed if k not in completed_before]
+        return f"{_describe_outcome(new[-1])} {AFTER_TRANSFER}" if new else AFTER_TRANSFER
+
+    def _close_dangling_tool_use(self, commit_unknown: bool = False) -> None:
+        """Keep history valid: every tool_use must be answered by a tool_result.
+
+        A dangling call may have run (the deadline can cut one off midway), so
+        it is never labelled "not executed". A confirm whose commit request was
+        sent is labelled as possibly made.
+        """
         if not self.history or self.history[-1]["role"] != "assistant":
             return
         content = self.history[-1]["content"]
         blocks = content if isinstance(content, list) else []
-        ids = [_block_get(b, "id") for b in blocks if _block_get(b, "type") == "tool_use"]
-        if ids:
+        uses = [b for b in blocks if _block_get(b, "type") == "tool_use"]
+        if uses:
             self.history.append({
                 "role": "user",
                 "content": [
-                    {"type": "tool_result", "tool_use_id": i, "content": "Not executed: the turn was interrupted.", "is_error": True}
-                    for i in ids
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": _block_get(b, "id"),
+                        "content": INTERRUPTED_UNKNOWN
+                        if commit_unknown and _block_get(b, "name") == "confirm_operation" else INTERRUPTED,
+                        "is_error": True,
+                    }
+                    for b in uses
                 ],
             })
         else:
@@ -265,14 +329,13 @@ class ConversationEngine:
             self.history.append({"role": "user", "content": "(The previous reply was not delivered.)"})
 
     async def _record_failure_handoff(self, kind: str) -> None:
-        res = await self.executor.execute(
-            "transfer_to_staff",
-            {
-                "reason": "repeated_failure",
-                "caller_intent": "unknown (assistant unavailable)",
-                "steps_attempted": [f"llm_failure:{kind}"],
-                "outstanding_issue": "The automated assistant failed repeatedly; please call the patient back.",
-            },
+        # System-initiated: the assistant can't continue, so the caller can't
+        # be asked first. The fixed reply (SORRY_HANDOFF) asks no question.
+        res = await self.executor.record_handoff(
+            reason="repeated_failure",
+            caller_intent="unknown (assistant unavailable)",
+            steps_attempted=[f"llm_failure:{kind}"],
+            outstanding_issue="The automated assistant failed repeatedly; please call the patient back.",
         )
         if not res.get("ok"):
             # Even the handoff failed: still end the call, the caller has been told to expect follow-up.

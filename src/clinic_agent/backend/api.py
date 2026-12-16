@@ -135,6 +135,10 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     def get_slot(slot_id: int, svc: Svc) -> dict:
         return ok(svc.get_slot(slot_id))
 
+    @app.get("/operations/{idempotency_key}")
+    def operation(idempotency_key: str, patient_id: int, svc: Svc) -> dict:
+        return ok(svc.get_operation(idempotency_key, patient_id))
+
     @app.post("/appointments")
     def book(body: m.BookRequest, svc: Svc, key: IdempotencyKey) -> dict:
         return ok(svc.book(patient_id=body.patient_id, slot_id=body.slot_id, visit_type=body.visit_type, idempotency_key=key))

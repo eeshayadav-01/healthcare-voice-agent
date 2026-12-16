@@ -1,7 +1,7 @@
 # Engineering Notes
 
 A running log of decisions, concepts, bugs and limitations. Entries are tagged
-with the checkpoint they came from (M1 = Milestone 1 backend; CP1–CP5 = the
+with the checkpoint they came from (M1 = Milestone 1 backend; CP1–CP7 = the
 later sprint). Status labels: **implemented** (code exists), **tested**
 (deterministic tests in `tests/`, no API calls), **measured** (numbers from a
 live run against the real model, with the run named), **planned**.
@@ -141,8 +141,13 @@ streaming pipeline back (see §9).
 | No duplicate mutation | Executor keeps a completed-operation ledger (`DUPLICATE_OPERATION`); backend has an idempotency ledger keyed by the operation id | `test_duplicate_confirm_executes_once`, `test_concurrent_retries_with_same_key_execute_once`, `test_timeout_after_commit_does_not_double_book` |
 | No false success | Every client failure becomes a `BackendResult` with a code; on `BACKEND_FAILURE` the message to the LLM says "do not tell the caller it succeeded"; after an LLM failure the engine describes any committed change from trusted state, never from model text | `test_backend_failure_is_never_reported_as_success_and_retry_is_safe`, engine degradation tests |
 | Slot taken after search | Commit-time `SLOT_ALREADY_TAKEN` invalidates the pending operation | `test_slot_taken_between_proposal_and_confirmation` |
-| Emergency stops scheduling | The deterministic detector answers with a fixed script and `flag_emergency()` voids the pending operation; **since CP4, new proposals are refused too** (`EMERGENCY_ACTIVE`) | `test_emergency_blocks_pending_mutation`, `test_no_new_proposals_after_an_emergency` |
-| Bounded retries | Two failed verifications produce `MAX_ATTEMPTS_EXCEEDED`; two LLM failures in a row produce a recorded handoff; repeated backend failures tell the model to stop retrying (CP4) | `test_two_failed_verifications_lock_verification`, engine handoff tests, `test_repeated_backend_failures_tell_the_model_to_stop_retrying` |
+| Emergency stops scheduling | The deterministic detector answers with a fixed script and `flag_emergency()` voids the pending operation; **since CP4, new proposals are refused too** (`EMERGENCY_ACTIVE`). **Since CP7** an emergency the model recognises (`report_emergency`) does the same, and the app speaks the fixed script | `test_emergency_blocks_pending_mutation`, `test_no_new_proposals_after_an_emergency`, `test_model_reported_emergency_speaks_the_fixed_script_and_locks_booking` |
+| Routine mentions don't escalate (CP7) | "stroke", "poison" and "emergency" count only outside historical, benign or administrative phrases | `test_historical_and_administrative_mentions_do_not_escalate`, `test_genuine_emergencies_still_escalate` |
+| A handoff needs the caller's consent (CP7) | `transfer_to_staff` records at once only if the caller's own words asked for a person (this turn or the last); otherwise the app asks, and it is recorded after a strict yes via `confirm_operation` | `test_without_a_request_the_tool_only_offers`, `test_an_offer_without_a_yes_records_nothing`, `test_a_request_covers_the_next_turn_but_not_later` |
+| The call never ends on a question (CP7) | A reply that ends the call and contains "?" is replaced by the fixed closing (plus any change completed that turn) | `test_the_call_never_ends_on_a_question`, `test_a_degraded_turn_after_a_recorded_handoff_does_not_ask_a_question` |
+| Bounded retries | Two failed verifications produce `MAX_ATTEMPTS_EXCEEDED`; two LLM failures in a row produce a recorded handoff; repeated backend failures tell the model to stop retrying (CP4); **since CP7** a failed commit is retried once by the executor, never by the model | `test_two_failed_verifications_lock_verification`, engine handoff tests, `test_repeated_backend_failures_tell_the_model_to_stop_retrying`, `test_the_automatic_retry_is_bounded_and_says_nothing_changed` |
+| A retry the caller asks for is checked (CP7) | Re-proposing after an unknown outcome first looks the operation up; otherwise availability is rechecked, a fresh read-back and yes are needed, and the original idempotency key is reused | `test_caller_retry_after_an_unknown_outcome_finds_it_already_done`, `test_caller_retry_after_an_unknown_outcome_that_did_not_commit`, `test_caller_retry_rechecks_availability` |
+| Backend calls time out in-process too (CP7) | The client wraps each request in `asyncio.timeout`, because httpx's timeouts are not applied by `ASGITransport` | `test_client_timeout_applies_to_the_in_process_backend` |
 
 **Checking that the tests can fail (M1):** each core protection was
 disabled in turn, and the suite failed as expected:
@@ -164,6 +169,25 @@ disabled in turn, and the suite failed as expected:
 - `mark_presented` accepting a report from an earlier turn: 0. That check is
   a backstop: `begin_turn` already cancels a proposal that wasn't heard
   before the caller spoke again, so there is nothing left to mark.
+
+**The same check for CP7** (310 tests; each change applied alone, then reverted):
+- routine phrases not removed before matching: 9 failures
+- "emergency" matching anywhere again: 4
+- `report_emergency` not locking: 4
+- model text spoken instead of the emergency script: 3
+- emergency script keeping the first category: 1
+- handoff recorded without consent: 10
+- handoff request window unlimited: 1
+- call allowed to end on a question: 2
+- no wall-clock client timeout: 2
+- every failure classified as "not sent": 7
+- no automatic retry: 5
+- model allowed to re-confirm an unresolved operation in the same turn: 1
+- no check before re-proposing after an unknown outcome: 3
+- idempotency key not reused on the caller's retry: 1
+- deadline mid-commit labelled "Not executed" again: 1
+- unresolved operation kept across an identity change: 1
+- operation lookup not scoped to the patient: 1
 
 ### Who decides "the caller said yes"? (reworked in CP6)
 The code review of PR #1 found the V1 version too loose: any reply sent
@@ -209,6 +233,67 @@ id. The retry returns the *stored original result* (`replayed: true`)
 instead of executing again. `test_timeout_after_commit_does_not_double_book`
 simulates exactly this with a transport that forwards the request and then
 raises `ReadTimeout`.
+
+### Emergencies, handoffs and outages (CP7, implemented and tested)
+Root causes are in the manual test report (issues 3–5) and the PR #1 review
+(findings 6–8).
+
+**Emergencies.** `stroke`, `poison` and `emergency` matched anywhere, and
+one match locked scheduling for the whole call, so "follow-up after my
+stroke last year", "poison ivy" and "update my emergency contact" each
+ended scheduling. Now phrases that are clearly past events ("after my
+stroke", "had a stroke in 2019", "history of stroke"), benign ("poison
+ivy", "food poisoning") or negated ("it's not an emergency") are removed
+before matching, and "emergency" alone counts only when the caller says
+this *is* one. Recent events ("had a stroke this morning", "last week")
+still escalate, and so does a current emergency in the same sentence as a
+historical one. The model now has `report_emergency` for what the keywords
+miss; it locks scheduling the same way, and the app, not the model, speaks
+the 911/988 script. The lock still lasts the whole call.
+
+**Handoffs.** Recording a handoff ended the call, and the model recorded
+them without asking: the prompt said "transfer when something failed
+twice" while the tool errors said "offer". Offering and recording are now
+separate in code. `transfer_to_staff` records at once only if the caller's
+own words asked for a person (`guardrails.is_handoff_request`), in that
+turn or the next, which leaves room for the one "what is it about?"
+question. Otherwise it is a proposal like a booking: the app asks "...That
+will end this call. Would you like me to do that?", and it is recorded only
+after a strict yes. The model's `reason` field grants nothing. The handoff
+the engine records itself after two LLM failures needs no consent (the
+assistant can't continue). A reply that ends the call is never a question.
+
+**Outages.** V1 told the model "you may retry once", and the outage note
+said "only if the caller asks". The model read "once" as a limit for the
+whole call. Under CP6 a later retry also had to re-propose with a *new*
+idempotency key, so if the first attempt had committed, the retry said the
+slot was taken. Now:
+- the client says whether a failure may have been written
+  (`outcome_unknown`): a refused connection or an error reply from the
+  backend certainly wasn't; a timeout or a lost or unreadable response may
+  have been;
+- the executor retries a failed commit once itself, with the same key,
+  after 0.5 s. If that fails too, the operation becomes `unresolved` and the
+  model is told either "nothing was changed" or "may or may not have been
+  made"; a second confirm in that turn is refused;
+- when the caller asks to try again, the model proposes the same change.
+  For an unknown outcome the executor first asks the backend whether that
+  key committed (`GET /operations/{key}`, scoped to the patient). If it
+  did, the reply is `already_completed` and nothing is proposed. If not,
+  availability is rechecked, the caller hears a fresh read-back and must
+  say yes, and the original key is reused, so a late first commit could
+  only replay.
+
+**Review finding 7** (the client's 5 s timeout did nothing in-process):
+httpx applies its timeouts in its network layer, which `ASGITransport`
+bypasses; checked with httpx 0.29.0 (a 0.1 s timeout let a 1 s request
+finish). The client now wraps each request in `asyncio.timeout`.
+**Review finding 8** (the turn deadline labelled a possibly committed
+confirm "Not executed"): the executor marks the operation in flight before
+sending; if the deadline cuts the turn, the engine keeps it as unresolved
+with an unknown outcome, the tool result says it may or may not have been
+made, and the caller hears "I couldn't confirm whether your booking went
+through".
 
 ### Privacy and minimising what the LLM sees
 - The LLM never sees `patient_id`. Verification returns only
@@ -413,8 +498,24 @@ integrity.
   and predictable than real callers; speech-recognition errors are
   simulated only by the persona's words (e.g. "Catherine Lee").
 - **Keyword guardrails** catch common emergency and crisis phrasings only;
-  the model is the backstop for everything else. False positives end
-  scheduling for the rest of the call (deliberate: escalation errs high).
+  the model is the backstop for everything else and can now lock scheduling
+  (`report_emergency`), which also means a model mistake can lock it. The
+  history/benign phrase lists are short: "follow-up for the chest pain I had
+  last month" still escalates, and a false positive still ends scheduling
+  for the rest of the call (deliberate: escalation errs high). Tested with
+  the phrasings in `tests/test_emergencies.py` only.
+- **Handoff requests are matched by phrase.** "Can I get someone to look at
+  my knee" counts as asking for a person, so a handoff in that turn or the
+  next would be recorded without the consent question. A missed request only
+  costs the caller one question.
+- **Outage handling (CP7).** The worst case for one confirm is two 5 s
+  timeouts plus the 0.5 s pause. A sync backend endpoint already running in
+  the threadpool can't be stopped by the timeout, so its commit may land
+  after the agent gave up; that is the case the "unknown outcome" path
+  exists for. Registration has no idempotency key, so after an unknown
+  outcome it is not retried, and trying again may hear "already has a
+  record" (scheduled for CP8). A handoff whose recording is cut off by the
+  turn deadline may still have been recorded.
 - **Every Patel/Patil request costs an extra question.** The resolver
   treats the two names as confusable in both directions, by design; real
   STT confusion makes that the safer default.

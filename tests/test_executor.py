@@ -254,22 +254,17 @@ async def test_slot_taken_between_proposal_and_confirmation(executor, service, c
     assert booked_count(conn, 1) == 1
 
 
-async def test_backend_failure_is_never_reported_as_success_and_retry_is_safe(app, faq, clock, service, db_path):
-    transport = FaultyTransport(httpx.ASGITransport(app=app), "/appointments", mode="before")
+async def test_backend_failure_is_never_reported_as_success(app, faq, clock, service, db_path):
+    # Since CP7 the executor retries once itself; this backend fails both times.
+    transport = FaultyTransport(httpx.ASGITransport(app=app), "/appointments", mode="before", times=2)
     ex = make_executor(app, faq, clock, transport)
     op = await propose_booking(ex, service)
-    args = {"operation_id": op["operation_id"]}
 
     failed = await confirm(ex, op["operation_id"])
     assert failed["ok"] is False and code(failed) == "BACKEND_FAILURE"
     assert "Do not tell the caller it succeeded" in failed["error"]["message"]
-    assert ex.state.pending is not None  # kept for a safe retry
     check = connect(db_path)
     assert booked_count(check, 1) == 1
-
-    retried = await ex.execute("confirm_operation", args)  # same turn: still authorised
-    assert retried["status"] == "completed"
-    assert booked_count(check, 1) == 2
 
 
 async def test_timeout_after_commit_does_not_double_book(app, faq, clock, service, db_path):
@@ -277,21 +272,17 @@ async def test_timeout_after_commit_does_not_double_book(app, faq, clock, servic
     transport = FaultyTransport(httpx.ASGITransport(app=app), "/appointments", mode="after")
     ex = make_executor(app, faq, clock, transport)
     op = await propose_booking(ex, service)
-    args = {"operation_id": op["operation_id"]}
 
-    assert code(await confirm(ex, op["operation_id"])) == "BACKEND_FAILURE"
+    done = await confirm(ex, op["operation_id"])  # the automatic retry replays the stored result
+    assert done["status"] == "completed"
     check = connect(db_path)
-    assert booked_count(check, 1) == 2  # it did commit
-
-    retried = await ex.execute("confirm_operation", args)
-    assert retried["status"] == "completed"
-    assert booked_count(check, 1) == 2  # still exactly one new booking
+    assert booked_count(check, 1) == 2  # exactly one new booking
 
 
 async def test_backend_unreachable_on_read(app, faq, clock):
-    transport = FaultyTransport(httpx.ASGITransport(app=app), "/patients", mode="before")
+    transport = FaultyTransport(httpx.ASGITransport(app=app), "/patients", mode="before", times=2)
     ex = make_executor(app, faq, clock, transport)
-    result = await verify(ex, MARIA_1)
+    result = await verify(ex, MARIA_1)  # fails on the automatic retry too
     assert code(result) == "BACKEND_FAILURE"
     assert ex.state.failures["verify_identity"] == 0  # an outage is not a failed verification
 
@@ -379,25 +370,6 @@ async def test_no_new_proposals_after_an_emergency(executor, service, conn, tool
     assert "911" in result["error"]["message"]
     assert executor.state.pending is None
     assert booked_count(conn, 1) == 1
-
-
-async def test_transfer_records_structured_handoff_from_trusted_state(executor, service, conn):
-    await propose_booking(executor, service)
-    result = await executor.execute(
-        "transfer_to_staff",
-        {
-            "reason": "caller_requested",
-            "caller_intent": "Book a follow-up",
-            "steps_attempted": ["verified identity", "offered two times"],
-            "outstanding_issue": "Caller wants to speak to a person about billing",
-        },
-    )
-    assert result["status"] == "handoff_recorded"
-    assert "do not claim a staff member is on the line" in result["message"]
-    assert executor.state.transferred and executor.state.pending is None
-    row = conn.execute("SELECT * FROM handoffs").fetchone()
-    assert row["session_id"] == executor.state.session_id
-    assert '"verified_patient_id": 1' in row["summary_json"]
 
 
 async def test_transfer_reason_is_validated(executor):
