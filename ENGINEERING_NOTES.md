@@ -775,3 +775,98 @@ integrity.
 - **"How did you pick effort?"** Measured: low effort was fastest but leaked
   planning notes; a one-line prompt fix removed the leak and kept the
   latency, while medium effort fixed it at about three times the latency.
+
+---
+
+## 11. Planned work (not started)
+
+### CP9: speech and latency (design proposed 2026-12-16, awaiting approval)
+Root causes, from the code and the logs of the four manual sessions
+(2026-12-14 to 2026-12-16):
+
+1. **"Dr." is spoken as "Drive"** (manual test issue 1). `app.js` splits a
+   reply at every `.`, `!` or `?` and speaks each piece as its own utterance,
+   so "…with Dr." ends an utterance and Chrome reads a phrase-final "Dr." as
+   "Drive". The same split breaks decimals ("2.5"). *Plan:* a server-side
+   speech layer (`clinic_agent/speech.py`) that splits only at real
+   sentence ends (not after Dr/Mr/Mrs/Ms/St or inside numbers), says
+   "Doctor" for "Dr.", and reads CP8's spelled names ("A-N-A") as "A, N, A".
+   The web response gets a `speech` list of segments the browser speaks as
+   given; the transcript still shows "Dr.". On the server because a phone
+   transport would need the same rules, and it is testable with pytest.
+2. **A spoken "no" can be lost.** `app.js` keeps only final recognition
+   results, and `rec.onend` treats an empty final text as silence, so a
+   recognition that ends with only an interim result (typical for short
+   words) is dropped; in hands-free mode the client just listens again.
+   *Plan:* remember the latest interim text and send it when no final result
+   came. Likely cause, not confirmed: needs a microphone test in Chrome.
+3. **Short-utterance delay: not measured.** The browser shows only the
+   server's `latency_ms`; the time from "caller stops talking" to "agent
+   starts speaking" has never been measured (see §9). *Plan:* the client
+   records end of speech, final transcript, request sent, reply received,
+   first and last audio; shows them in the side panel and posts them to a
+   new `/api/sessions/{id}/timing` endpoint that logs numbers only, never
+   words. Any change to endpointing waits for those measurements.
+4. **Too many options.** `find_slots` asks the backend for 5 slots while the
+   prompt says to offer at most three. *Plan:* ask for 3; `total_available`
+   still tells the model there are more.
+5. **Repetition.** Across all logged transcripts, the main repetition is the
+   confirmation after a yes restating the whole read-back the caller just
+   heard ("You're booked for a follow-up with Dr. James Okafor on Monday,
+   December 21 at 9:30 AM"), several seconds of speech each time. *Plan
+   (prompt only):* confirm a completed change in one short sentence; and,
+   from the CP7 check ("I'll see you Monday"), say the assistant must not
+   speak as if it will see the caller.
+6. **Slow handoff turns (4.8–9.1 s).** Measured over the four sessions: the
+   model call that writes `transfer_to_staff` produces a median of 280
+   output tokens (max 427, n=11), about 2.8 s, against about 1.4 s for the
+   other tools, because the model composes the staff summary
+   (`steps_attempted` up to 20 items, plus `caller_intent` and
+   `outstanding_issue`). After the handoff is recorded, a third model call
+   writes the closing. *Plan:* drop `steps_attempted` from the tool and build
+   it from the session's own tool outcomes; cap the other two fields to one
+   short sentence; after a recorded handoff, end the turn with the app's
+   fixed closing instead of a model call.
+
+Decisions still open:
+1. speech layer on the server, returning segments (recommended), or in the
+   browser JavaScript?
+2. spelled letters spoken as "A, N, A" (recommended; some voices read a lone
+   "A" as "uh", so it needs checking by ear)?
+3. app-written closing after a recorded handoff (recommended), or keep the
+   model's?
+4. optional: a 14-day date list in the system prompt. `find_slots` and
+   `register_patient` calls produce about 140–160 output tokens (medians),
+   apparently from working out dates. Prompt-only; measurable only live.
+
+Testing plan: pytest for the speech layer, slot limit, handoff summary and
+closing, and the timing endpoint; the browser's pure functions
+(end-of-recognition handling, timing) moved into a small module tested with
+Node's built-in test runner (Node 20 is installed; no new dependencies),
+run from a pytest wrapper so one command still runs everything; the usual
+mutation check. Needs the project owner in Chrome: how "Doctor" and the
+spelled letters sound, whether a short "no" gets through, and end-to-end
+timings. An optional text-only live check of handoff latency would cost
+about $0.05–0.10.
+
+Also seen in the CP8 live check, not yet assigned: one turn with two
+`find_slots` searches took 6.1 s; after an exact re-registration the agent
+offered "a new patient appointment"; a handoff offer one turn after "no
+appointments found" doesn't repeat why.
+
+### CP10: final evaluation
+Full live eval (`evals/live_e2e.py`) and a manual retest in Chrome; compare
+latency, cost, safety and usability against the local `v1-baseline` tag.
+
+### Still open from the PR #1 review
+- Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`; the
+  `/delivered` and `/interrupted` endpoints are sync handlers that don't take
+  the session's lock, so they can run during a turn (`mark_presented` only
+  accepts the current turn's proposal, which limits the effect). The session
+  cap (50, evicting the oldest) exists, but a burst of new sessions can
+  evict live ones.
+- Nits: the future-DOB check uses `date.today()` instead of the clinic
+  clock; `find_slots` allows a 32-day range against the "31 days" in its
+  description; `evals/README.md` reports `full1` as 6/15 where the results
+  show 8/15.
+- No LICENSE file.
