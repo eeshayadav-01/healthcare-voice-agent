@@ -4,15 +4,20 @@ Transport (browser voice, text box, CLI, tests) -> engine.handle(text) -> reply.
 
 Per turn:
   1. deterministic emergency check (fixed script, no LLM);
-  2. compute `caller_affirmed` from the caller's own words;
+  2. strict yes-check on the caller's own words; SessionState.begin_turn
+     keeps a pending proposal only if this turn is a yes to its delivered
+     read-back, and cancels it otherwise (the model is told why);
   3. Claude tool loop (bounded rounds, overall deadline), every tool call
-     going through ToolExecutor, which enforces verification/confirmation;
+     going through ToolExecutor, which enforces verification/confirmation.
+     When a round produces a new proposal, the loop stops and the reply is
+     the read-back built from the validated details, not model text;
   4. on LLM failure, a deterministic fallback reply that never claims an
      unconfirmed outcome, and after repeated failures a recorded handoff.
 
-The transport calls `mark_delivered(operation_id)` once a reply containing a
-read-back has been fully shown or spoken. A read-back cut off by the caller
-(barge-in) is never marked delivered, so it cannot be confirmed.
+A reply carries `awaiting_confirmation` only when it is such a read-back. The
+transport calls `mark_delivered(operation_id)` once that reply has been fully
+shown or spoken, or `mark_interrupted` if the caller cut it off, which cancels
+the proposal.
 
 History is append-only: earlier messages are never edited, which keeps prompt
 caching effective and Claude's thinking blocks valid.
@@ -46,6 +51,17 @@ SORRY_HANDOFF = (
 AFTER_TRANSFER = "Your request has been passed to our front desk staff, and they will follow up with you. Goodbye."
 EMPTY_INPUT = "Sorry, I didn't catch that. Could you say it again?"
 
+# Told to the model (appended to the caller's message) when begin_turn or an
+# interruption cancelled a proposal, so it neither confirms a dead operation
+# id nor concludes the system is broken.
+_CANCELLED = "so that request was cancelled and nothing was changed. If they still want it, propose it again."
+CANCEL_NOTES = {
+    "interrupted": f"The caller interrupted the read-back before it finished, {_CANCELLED}",
+    "not_heard": f"The read-back was not delivered to the caller in full, {_CANCELLED}",
+    "not_confirmed": f"The caller did not answer the read-back with a clear yes, {_CANCELLED} Respond to what they said.",
+    "expired": f"The earlier read-back was not acted on, {_CANCELLED}",
+}
+
 
 @dataclass
 class TurnResult:
@@ -71,6 +87,7 @@ class ConversationEngine:
         self.history: list[dict] = []
         self.llm_failures = 0
         self.greeting = GREETING
+        self._cancel_note: str | None = None
 
     @property
     def session_id(self) -> str:
@@ -85,6 +102,10 @@ class ConversationEngine:
 
     def mark_interrupted(self, operation_id: str | None = None) -> None:
         emit(self.session_id, "playback_interrupted", operation_id=operation_id)
+        pending = self.state.pending
+        if pending and operation_id == pending.id and pending.turn == self.state.turn:
+            self.state.invalidate_pending("interrupted")
+            self._cancel_note = "interrupted"
 
     # ---------------------------------------------------------------- one turn
 
@@ -104,8 +125,16 @@ class ConversationEngine:
         mode = self.provider.mode
         if self.state.transferred:
             return TurnResult(AFTER_TRANSFER, mode, 0, ended=True)
+        # Every caller turn, even an empty one, ends the window in which the
+        # previous read-back can be confirmed.
+        pending = self.state.pending
+        affirmed = guardrails.is_affirmation(text, pending.kind if pending else None)
+        cancelled = self.state.begin_turn(affirmed=affirmed)
+        reason, self._cancel_note = self._cancel_note or cancelled, None
         if not text:
+            self._cancel_note = reason  # tell the model on the next real turn
             return TurnResult(EMPTY_INPUT, mode, 0)
+        note = CANCEL_NOTES.get(reason or "")
 
         emergency = guardrails.detect_emergency(text)
         if emergency:
@@ -116,13 +145,17 @@ class ConversationEngine:
             self.history.append({"role": "assistant", "content": emergency.reply})
             return TurnResult(emergency.reply, mode, 0, emergency=emergency.category)
 
-        affirmed = guardrails.is_affirmation(text)
         completed_before = set(self.state.completed)
-        self.history.append({"role": "user", "content": text})
+        if note:
+            emit(self.session_id, "proposal_cancelled_note", reason=reason)
+            content: str | list = [{"type": "text", "text": text}, {"type": "text", "text": f"(System note: {note})"}]
+        else:
+            content = text
+        self.history.append({"role": "user", "content": content})
         calls: list[dict] = []
 
         try:
-            reply = await asyncio.wait_for(self._tool_loop(affirmed, calls), timeout=self.deadline_s)
+            reply = await asyncio.wait_for(self._tool_loop(calls), timeout=self.deadline_s)
         except (LLMUnavailable, TimeoutError) as exc:
             kind = exc.kind if isinstance(exc, LLMUnavailable) else "turn_deadline"
             return await self._degraded(kind, completed_before, calls)
@@ -131,16 +164,24 @@ class ConversationEngine:
         if not reply:
             return await self._degraded("empty_reply", completed_before, calls)
         pending = self.state.pending
+        read_back = pending is not None and pending.turn == self.state.turn and reply == pending.read_back
         return TurnResult(
             reply,
             mode,
             0,
-            awaiting_confirmation=pending.id if pending and not pending.presented else None,
+            awaiting_confirmation=pending.id if read_back else None,
             ended=self.state.transferred,
             tool_calls=calls,
         )
 
-    async def _tool_loop(self, affirmed: bool, calls: list[dict]) -> str:
+    def _new_proposal(self) -> str | None:
+        """The read-back to speak if this turn proposed something not yet read back."""
+        op = self.state.pending
+        if op is not None and op.turn == self.state.turn and not op.presented and op.authorized_turn is None:
+            return op.read_back
+        return None
+
+    async def _tool_loop(self, calls: list[dict]) -> str:
         for round_no in range(1, MAX_TOOL_ROUNDS + 1):
             with timer() as t:
                 turn = await self.provider.complete(self.system, self.history, self.tools)
@@ -160,15 +201,13 @@ class ConversationEngine:
             results = []
             for call in turn.tool_calls:
                 with timer() as t:
-                    res = await self.executor.execute(call.name, call.input, caller_affirmed=affirmed)
+                    res = await self.executor.execute(call.name, call.input)
                 code = (res.get("error") or {}).get("code")
                 emit(
                     self.session_id, "tool_call", tool=call.name, ok=res.get("ok"), code=code,
-                    latency_ms=t["ms"], arg_keys=sorted(call.input), affirmed=affirmed if call.name == "confirm_operation" else None,
+                    latency_ms=t["ms"], arg_keys=sorted(call.input),
                 )
                 calls.append({"tool": call.name, "ok": bool(res.get("ok")), "code": code, "ms": t["ms"]})
-                if call.name == "confirm_operation" and res.get("status") == "completed":
-                    affirmed = False  # one "yes" authorises exactly one change
                 results.append({
                     "type": "tool_result",
                     "tool_use_id": call.id,
@@ -176,6 +215,14 @@ class ConversationEngine:
                     "is_error": not res.get("ok", False),
                 })
             self.history.append({"role": "user", "content": results})
+
+            # A new proposal ends the turn: the caller hears the read-back built
+            # from validated data, so what they confirm is exactly what executes.
+            read_back = self._new_proposal()
+            if read_back:
+                self.history.append({"role": "assistant", "content": read_back})
+                emit(self.session_id, "read_back_spoken", operation_id=self.state.pending.id, kind=self.state.pending.kind)
+                return read_back
         raise LLMUnavailable("max_tool_rounds")
 
     # ------------------------------------------------------------- degradation

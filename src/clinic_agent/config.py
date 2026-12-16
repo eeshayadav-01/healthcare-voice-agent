@@ -28,6 +28,9 @@ class Settings:
     llm_timeout_s: float = 20.0
     llm_fallbacks: bool = True
     enable_fault_injection: bool = True
+    # Mount the mock clinic backend at /clinic in the demo web app. It has no
+    # authentication and trusts any patient_id, so it is off unless asked for.
+    expose_backend: bool = False
 
 
 def load_settings() -> Settings:
@@ -36,7 +39,7 @@ def load_settings() -> Settings:
     return Settings(
         db_path=Path(os.getenv("CLINIC_DB_PATH", PROJECT_ROOT / "var" / "clinic.db")),
         reference_date=date.fromisoformat(ref) if ref else None,
-        enable_admin=os.getenv("CLINIC_ENABLE_ADMIN", "true").lower() == "true",
+        enable_admin=os.getenv("CLINIC_ENABLE_ADMIN", "false").lower() == "true",
         backend_url=os.getenv("CLINIC_BACKEND_URL", "http://127.0.0.1:8000"),
         llm_mode=os.getenv("AGENT_LLM_MODE", "auto").lower(),
         model=os.getenv("AGENT_MODEL", "claude-opus-5-5"),
@@ -44,6 +47,7 @@ def load_settings() -> Settings:
         llm_timeout_s=float(os.getenv("AGENT_LLM_TIMEOUT_S", "20")),
         llm_fallbacks=os.getenv("AGENT_LLM_FALLBACKS", "true").lower() == "true",
         enable_fault_injection=os.getenv("CLINIC_ENABLE_FAULTS", "true").lower() == "true",
+        expose_backend=os.getenv("CLINIC_EXPOSE_BACKEND", "false").lower() == "true",
     )
 
 

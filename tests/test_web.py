@@ -42,30 +42,44 @@ async def test_index_and_config(web):
     assert (await web.get("/api/config")).json()["mode"] == "scripted"
 
 
+async def turn(web, sid, text):
+    return (await web.post(f"/api/sessions/{sid}/turn", json={"text": text, "source": "voice"})).json()
+
+
 async def test_read_back_lifecycle_over_http(web, script, service, conn):
     sid = await start(web)
-    slot = free_slot_ids(service)[0]
-    script += [
-        [("verify_patient", MARIA_1)],
-        [("book_appointment", {"slot_id": slot, "visit_type": "follow_up"})],
-        "Follow-up Monday at 8 with Dr. Patel. Shall I go ahead?",
-    ]
-    r = (await web.post(f"/api/sessions/{sid}/turn", json={"text": "book me", "source": "voice"})).json()
+    script += [[("verify_patient", MARIA_1)]]
+    r = await turn(web, sid, "Maria Garcia, March 14 1985")
     op = r["awaiting_confirmation"]
-    assert op and r["state"]["pending"]["presented"] is False and r["state"]["verified_as"] == "Maria"
+    assert op and "Is that right?" in r["reply"] and r["state"]["pending"]["kind"] == "verify"
+    assert (await web.post(f"/api/sessions/{sid}/delivered", json={"operation_id": op})).json()["ok"]
+    script += [[("confirm_operation", {"operation_id": op})], "Thanks, Maria. What can I do for you?"]
+    r = await turn(web, sid, "yes")
+    assert r["state"]["verified_as"] == "Maria" and r["awaiting_confirmation"] is None
 
-    # Caller barged in during the read-back: reported, but not delivered.
-    await web.post(f"/api/sessions/{sid}/interrupted", json={"operation_id": op})
+    slot = free_slot_ids(service)[0]
+    script += [[("book_appointment", {"slot_id": slot, "visit_type": "follow_up"})]]
+    r = await turn(web, sid, "book me a follow-up")
+    op = r["awaiting_confirmation"]
+    assert op and r["reply"] == r["state"]["pending"]["read_back"] and r["state"]["pending"]["presented"] is False
+
+    # Caller barged in during the read-back: the proposal is cancelled.
+    i = (await web.post(f"/api/sessions/{sid}/interrupted", json={"operation_id": op})).json()
+    assert i["state"]["pending"] is None
     before = booked_count(conn)
     script += [[("confirm_operation", {"operation_id": op})], "Let me read that again."]
-    r = (await web.post(f"/api/sessions/{sid}/turn", json={"text": "yes"})).json()
-    assert r["tool_calls"][-1]["code"] == "CONFIRMATION_REQUIRED" and booked_count(conn) == before
+    r = await turn(web, sid, "yes")
+    assert r["tool_calls"][-1]["code"] == "STALE_CONFIRMATION" and booked_count(conn) == before
+    # A late delivery report for the cancelled read-back changes nothing.
+    assert (await web.post(f"/api/sessions/{sid}/delivered", json={"operation_id": op})).json()["ok"] is False
 
-    # Re-read fully this time, then confirm.
+    # Proposed again, heard in full, then confirmed.
+    script += [[("book_appointment", {"slot_id": slot, "visit_type": "follow_up"})]]
+    op = (await turn(web, sid, "yes, book it again"))["awaiting_confirmation"]
     d = (await web.post(f"/api/sessions/{sid}/delivered", json={"operation_id": op})).json()
     assert d["ok"] and d["state"]["pending"]["presented"]
     script += [[("confirm_operation", {"operation_id": op})], "Booked."]
-    r = (await web.post(f"/api/sessions/{sid}/turn", json={"text": "yes"})).json()
+    r = await turn(web, sid, "yes")
     assert r["reply"] == "Booked." and booked_count(conn) == before + 1
 
 
@@ -78,12 +92,11 @@ async def test_delivered_with_wrong_operation_id_is_rejected(web):
 async def test_outage_switch(web, script):
     sid = await start(web)
     await web.post(f"/api/sessions/{sid}/faults", json={"backend_down": True})
-    script += [[("verify_patient", MARIA_1)], "Our system is down."]
-    r = (await web.post(f"/api/sessions/{sid}/turn", json={"text": "Maria Garcia March 14 1985"})).json()
+    script += [[("list_providers", {})], "Our system is down."]
+    r = (await web.post(f"/api/sessions/{sid}/turn", json={"text": "Which doctors do you have?"})).json()
     assert r["tool_calls"][0]["code"] == "BACKEND_FAILURE" and r["state"]["backend_down"]
 
 
-@pytest.mark.xfail(strict=True, reason="Known defect (code review finding 3): /clinic backend mounted publicly. Fix in CP6.")
 async def test_clinic_backend_is_not_reachable_through_the_web_app(web, service, conn):
     # The browser may only talk to the session API; the backend trusts any patient_id it is given.
     r = await web.get("/clinic/patients/1/appointments")
@@ -114,3 +127,27 @@ async def test_reset_restores_seed(web, script, service, conn):
     assert (await web.post("/api/reset")).json()["ok"]
     assert booked_count(conn) == before
     assert (await web.post(f"/api/sessions/{sid}/turn", json={"text": "hi"})).status_code == 404
+
+
+async def test_clinic_backend_is_mounted_only_when_asked_for(db_path, clock):
+    settings = Settings(db_path=db_path, reference_date=REF_DATE, enable_admin=False, backend_url="", expose_backend=True)
+    app = create_web_app(settings, clock, provider_factory=lambda: ScriptedProvider([]))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://demo") as c:
+        assert (await c.get("/clinic/patients/1/appointments")).status_code == 200
+
+
+def test_admin_and_backend_exposure_are_off_by_default(monkeypatch):
+    from clinic_agent import config
+
+    monkeypatch.setattr(config, "load_dotenv", lambda: None)  # ignore the developer's .env
+    for var in ("CLINIC_ENABLE_ADMIN", "CLINIC_EXPOSE_BACKEND"):
+        monkeypatch.delenv(var, raising=False)
+    settings = config.load_settings()
+    assert settings.enable_admin is False and settings.expose_backend is False
+
+
+async def test_reset_is_refused_when_admin_is_disabled(db_path, clock):
+    settings = Settings(db_path=db_path, reference_date=REF_DATE, enable_admin=False, backend_url="")
+    app = create_web_app(settings, clock, provider_factory=lambda: ScriptedProvider([]))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://demo") as c:
+        assert (await c.post("/api/reset")).status_code == 403

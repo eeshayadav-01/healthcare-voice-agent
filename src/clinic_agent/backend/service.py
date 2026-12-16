@@ -36,6 +36,10 @@ def normalize_name(value: str) -> str:
     return " ".join(t for t in tokens if t not in _TITLES)
 
 
+def _full_name(row) -> str:
+    return normalize_name(f"{row['first_name']} {row['last_name']}")
+
+
 def _similar(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b).ratio()
 
@@ -53,19 +57,22 @@ class ClinicService:
         Returns distinct codes for "no such name" and "DOB mismatch" for
         logging/debugging; the conversational layer collapses both into one
         caller-facing failure so callers cannot probe who is a patient.
+        If several records share the name and DOB (duplicates that bypassed
+        registration), refuse rather than pick one.
         """
         wanted = normalize_name(full_name)
         everyone = list(self.conn.execute("SELECT id, first_name, last_name, dob FROM patients"))
-        rows = [r for r in everyone if normalize_name(f"{r['first_name']} {r['last_name']}") == wanted]
+        rows = [r for r in everyone if _full_name(r) == wanted]
         match = [r for r in rows if r["dob"] == dob.isoformat()]
+        if len(match) > 1:
+            raise ClinicError(ErrorCode.AMBIGUOUS_IDENTITY, "Several patient records match this name and date of birth.")
         if match:
             return {"patient_id": match[0]["id"], "first_name": match[0]["first_name"]}
         # Never verify on a fuzzy match. But if a similar-sounding name has
         # this exact DOB, the name was probably mis-transcribed ("Catherine
         # Lee" vs "Katherine Lee"): flag it so the agent asks for a spelling.
         near = any(
-            r["dob"] == dob.isoformat()
-            and _similar(normalize_name(f"{r['first_name']} {r['last_name']}"), wanted) >= NAME_NEAR_MATCH
+            r["dob"] == dob.isoformat() and _similar(_full_name(r), wanted) >= NAME_NEAR_MATCH
             for r in everyone
         )
         details = {"near_match": True} if near else None
@@ -74,12 +81,14 @@ class ClinicService:
         raise ClinicError(ErrorCode.IDENTITY_VERIFICATION_FAILED, "Name and date of birth do not match.", details=details)
 
     def register_patient(self, first_name: str, last_name: str, dob: date, phone: str) -> dict:
+        # Same name rule as verification: a new record must never be one that
+        # would verify as an existing patient ("Mary-Ann Smith" = "Mary Ann Smith").
+        wanted = normalize_name(f"{first_name} {last_name}")
         with transaction(self.conn):
-            exists = self.conn.execute(
-                "SELECT 1 FROM patients WHERE lower(first_name)=lower(?) AND lower(last_name)=lower(?) AND dob=?",
-                (first_name, last_name, dob.isoformat()),
-            ).fetchone()
-            if exists:
+            same_dob = self.conn.execute(
+                "SELECT first_name, last_name FROM patients WHERE dob = ?", (dob.isoformat(),)
+            ).fetchall()
+            if any(_full_name(r) == wanted for r in same_dob):
                 raise ClinicError(ErrorCode.PATIENT_ALREADY_EXISTS, "A patient with this name and date of birth exists.")
             cur = self.conn.execute(
                 "INSERT INTO patients (first_name, last_name, dob, phone, created_at) VALUES (?,?,?,?,?)",

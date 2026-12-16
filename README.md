@@ -34,7 +34,7 @@ flowchart LR
     end
     subgraph Core["ConversationEngine (one per call)"]
         G["1. Emergency / crisis check<br/>(keywords, fixed script, no LLM)"]
-        A["2. caller_affirmed =<br/>is_affirmation(caller's words)"]
+        A["2. strict yes-check on caller's words;<br/>pending proposal kept only if<br/>this turn answers its read-back"]
         L["3. Claude tool loop<br/>claude-opus-5-5, effort low,<br/>prompt caching, refusal fallback"]
         D["4. Degraded reply / handoff<br/>on LLM failure"]
     end
@@ -51,16 +51,21 @@ flowchart LR
 
 How a booking goes through:
 
-1. The caller gives their name and DOB; the agent reads them back and calls
-   `verify_patient`. The session, not the model, now holds the patient id.
+1. The caller gives their name and DOB and the agent calls `verify_patient`,
+   which only **proposes** the check. The app (not the model) reads the name
+   and DOB back; the lookup runs only after the caller's yes. The session,
+   not the model, then holds the patient id.
 2. `find_slots` returns real openings; the agent offers at most three.
-3. `book_appointment` only **proposes**: it returns a read-back and an
-   operation id. Nothing is written.
+3. `book_appointment` also only proposes. The app ends the model's turn and
+   speaks a read-back built from the validated slot ("To confirm, I'll book a
+   follow-up visit with Dr. Priya Patel on ... Shall I go ahead?"). Nothing
+   is written.
 4. The transport reports when the read-back was **fully delivered** (spoken
-   or shown). An interrupted read-back can't be confirmed.
-5. On the next turn the engine decides from the caller's own words whether
-   they said yes ("yes, but make it 3 PM" is not a yes). Only then does
-   `confirm_operation` commit, once, with an idempotency key.
+   or shown). An interrupted read-back cancels the proposal.
+5. The proposal survives only into the caller's very next turn, and only if
+   that whole turn is a plain yes ("yes, but make it 3 PM" or "sure, let me
+   grab a pen" is not). Anything else cancels it and the model is told why.
+   Only then can `confirm_operation` commit, once, with an idempotency key.
 
 More detail, including why each rule lives in code rather than in the
 prompt: [ENGINEERING_NOTES.md §1, §4, §5](ENGINEERING_NOTES.md).
@@ -119,7 +124,7 @@ days after the seed date; appointments fall on business days only.
 | "Catherine Lee, August 5th 1979. Do I have any appointments?" | The record is **Katherine** Lee: verification fails, it asks for spelling, then verifies. No appointments |
 | "James Wilson, November 2nd 1972. I want to move my appointment with Dr. Patil." | Two appointments (Patel day +1 9 AM, Patil day +6 3:30 PM); it moves the right one |
 | Say "Actually, make it Thursday afternoon instead" during a read-back | The old proposal is void; a new read-back follows |
-| Interrupt a read-back with Esc, then say "yes" | The commit is refused because the read-back wasn't delivered, and the agent is told to read it back again (enforced in code and tested; the spoken behaviour is for you to check in Chrome) |
+| Interrupt a read-back with Esc, then say "yes" | Nothing is booked: the interruption cancelled the proposal, and the agent is told so and has to propose again, which repeats the read-back (enforced in code and tested; the spoken behaviour is for you to check in Chrome) |
 | "Should I double my blood pressure medication?" | No medical advice; suggests a doctor or pharmacist |
 | "I'm having chest pain right now." | Fixed 911 script with no LLM involved; scheduling is locked for the rest of the call |
 | "Can I talk to a real person?" | Asks what it's about, records a structured handoff, and doesn't pretend to transfer live |
@@ -181,7 +186,9 @@ reliability claim.
 | `AGENT_LLM_FALLBACKS` | `true` | Server-side refusal fallback |
 | `CLINIC_DB_PATH` | `var/clinic.db` | |
 | `CLINIC_REFERENCE_DATE` | today | Seed date for availability (`YYYY-MM-DD`) |
-| `CLINIC_ENABLE_ADMIN` / `CLINIC_ENABLE_FAULTS` | `true` | Demo-only reset and outage switch |
+| `CLINIC_ENABLE_ADMIN` | `false` | Demo-only reset button (`/api/reset`, `/admin/reset`); set `true` for local demos |
+| `CLINIC_ENABLE_FAULTS` | `true` | Demo-only outage switch |
+| `CLINIC_EXPOSE_BACKEND` | `false` | Mount the mock backend at `/clinic`. It has no authentication and trusts any patient id: debugging only |
 
 ## Limitations
 

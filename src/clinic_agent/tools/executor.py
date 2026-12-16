@@ -9,11 +9,12 @@ Every LLM tool call goes through `ToolExecutor.execute`, which:
   4. returns a compact, LLM-facing dict, never raw backend rows, and never
      more patient data than the conversation needs.
 
-Mutations are two-phase: book/reschedule/cancel only *propose* an operation;
-`confirm_operation` executes it, and only when the transport reports that the
-read-back was fully presented and the caller explicitly affirmed it.
-`caller_affirmed` is computed by the conversation engine from the caller's own
-words (Milestone 2), never taken from LLM arguments.
+Changes are two-phase: book/reschedule/cancel, and the identity checks
+verify/register, only *propose*. The engine speaks a read-back built from the
+validated details; `confirm_operation` carries the proposal out only in the
+caller's next turn, after the transport reported that read-back as fully
+delivered and the caller's words were a strict yes (SessionState.begin_turn,
+fed by the engine from the transcript, never from LLM arguments).
 """
 
 from __future__ import annotations
@@ -164,9 +165,20 @@ EMERGENCY_ACTIVE = error(
 )
 
 AWAITING_INSTRUCTION = (
-    "Read these details back to the caller and ask them to confirm. "
-    "Call confirm_operation only after the caller explicitly says yes."
+    "The system itself has read this back to the caller and asked them to confirm; do not repeat it. "
+    "Call confirm_operation with this operation_id only if the caller's next message is a clear yes. "
+    "Otherwise the request is cancelled automatically: respond to what they said."
 )
+
+LOCKED_OUT = error(
+    ErrorCode.MAX_ATTEMPTS_EXCEEDED,
+    "Identity could not be verified after two attempts, so verifying or registering is not possible in this call. "
+    "Do not try again; offer to pass the caller's request to staff.",
+)
+
+
+def _spoken_date(d: date) -> str:
+    return f"{d:%B} {d.day}, {d.year}"
 
 
 class ToolExecutor:
@@ -193,7 +205,7 @@ class ToolExecutor:
     def tool_names(self) -> list[str]:
         return list(self._tools)
 
-    async def execute(self, name: str, args: dict, *, caller_affirmed: bool = False) -> dict:
+    async def execute(self, name: str, args: dict) -> dict:
         if name not in self._tools:
             return error(ErrorCode.VALIDATION_ERROR, f"Unknown tool: {name}")
         model, handler = self._tools[name]
@@ -203,10 +215,7 @@ class ToolExecutor:
             problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'input'}: {e['msg']}" for e in exc.errors())
             result = error(ErrorCode.VALIDATION_ERROR, f"Invalid arguments: {problems}")
         else:
-            if name == "confirm_operation":
-                result = await handler(parsed, caller_affirmed)
-            else:
-                result = await handler(parsed)
+            result = await handler(parsed)
         result = self._track_outage(name, result)
         self.state.log("tool_result", tool=name, ok=result.get("ok"), code=(result.get("error") or {}).get("code"))
         return result
@@ -231,15 +240,53 @@ class ToolExecutor:
 
     # ------------------------------------------------------------ identity
 
+    @property
+    def _locked_out(self) -> bool:
+        return self.state.failures[VERIFY_STEP] >= MAX_VERIFY_ATTEMPTS
+
     async def _verify_patient(self, inp: VerifyPatientInput) -> dict:
-        if self.state.failures[VERIFY_STEP] >= MAX_VERIFY_ATTEMPTS:
-            return error(
-                ErrorCode.MAX_ATTEMPTS_EXCEEDED,
-                "Identity could not be verified after two attempts. Do not try again; offer to transfer the caller to staff.",
-            )
-        res = await self.client.verify_patient(inp.full_name, inp.date_of_birth)
+        """Phase 1: propose. The caller confirms the read-back before any lookup,
+        so a misheard name or date costs no verification attempt."""
+        if self._locked_out:
+            return LOCKED_OUT
+        op = PendingOperation(
+            kind="verify",
+            identity={"full_name": inp.full_name, "date_of_birth": inp.date_of_birth.isoformat()},
+            read_back=(
+                f"Just to confirm, I have your name as {inp.full_name}, and your date of birth as "
+                f"{_spoken_date(inp.date_of_birth)}. Is that right?"
+            ),
+        )
+        return self._awaiting(self.state.propose(op))
+
+    async def _register_patient(self, inp: RegisterPatientInput) -> dict:
+        # Registering verifies the caller, so it must not get round a lockout.
+        if self._locked_out:
+            return LOCKED_OUT
+        op = PendingOperation(
+            kind="register",
+            identity={
+                "first_name": inp.first_name,
+                "last_name": inp.last_name,
+                "date_of_birth": inp.date_of_birth.isoformat(),
+                "phone": inp.phone,
+            },
+            read_back=(
+                f"Just to confirm, I'll create a new patient record for {inp.first_name} {inp.last_name}, "
+                f"born {_spoken_date(inp.date_of_birth)}, with the phone number {inp.phone}. Is that right?"
+            ),
+        )
+        return self._awaiting(self.state.propose(op))
+
+    async def _commit_verify(self, op: PendingOperation) -> dict:
+        if self._locked_out:
+            self.state.invalidate_pending("locked_out")
+            return LOCKED_OUT
+        ident = op.identity
+        res = await self.client.verify_patient(ident["full_name"], date.fromisoformat(ident["date_of_birth"]))
         if res.code == ErrorCode.BACKEND_FAILURE:
-            return from_backend(res, "Verification is temporarily unavailable.")
+            return from_backend(res, "Verification is temporarily unavailable.")  # pending kept for a retry
+        self.state.take_pending()
 
         if res.ok and res.data["patient_id"] == self.state.verified_patient_id:
             return {"ok": True, "verified": True, "first_name": res.data["first_name"]}
@@ -251,6 +298,12 @@ class ToolExecutor:
             self.state.set_verified(res.data["patient_id"], res.data["first_name"])
             self.state.reset_failures(VERIFY_STEP)
             return {"ok": True, "verified": True, "first_name": res.data["first_name"]}
+        if res.code == ErrorCode.AMBIGUOUS_IDENTITY:
+            return error(
+                ErrorCode.IDENTITY_VERIFICATION_FAILED,
+                "This caller can't be verified automatically. Do not try again or explain why; "
+                "offer to pass their request to staff.",
+            )
         if res.code in (ErrorCode.PATIENT_NOT_FOUND, ErrorCode.IDENTITY_VERIFICATION_FAILED):
             # Collapse "no such patient" and "wrong DOB" so callers can't probe
             # which names exist in the practice.
@@ -259,7 +312,7 @@ class ToolExecutor:
             if res.details.get("near_match") and count < MAX_VERIFY_ATTEMPTS:
                 message += (
                     " The name may have been misheard. Ask the caller to spell their first and last name"
-                    " letter by letter, read the spelling back, then try once more."
+                    " letter by letter, then call verify_patient once more with the spelling."
                 )
             return error(
                 ErrorCode.IDENTITY_VERIFICATION_FAILED,
@@ -268,8 +321,17 @@ class ToolExecutor:
             )
         return from_backend(res)
 
-    async def _register_patient(self, inp: RegisterPatientInput) -> dict:
-        res = await self.client.register_patient(inp.first_name, inp.last_name, inp.date_of_birth, inp.phone)
+    async def _commit_register(self, op: PendingOperation) -> dict:
+        if self._locked_out:
+            self.state.invalidate_pending("locked_out")
+            return LOCKED_OUT
+        ident = op.identity
+        res = await self.client.register_patient(
+            ident["first_name"], ident["last_name"], date.fromisoformat(ident["date_of_birth"]), ident["phone"]
+        )
+        if res.code == ErrorCode.BACKEND_FAILURE:
+            return from_backend(res)  # pending kept for a retry
+        self.state.take_pending()
         if not res.ok:
             if res.code == ErrorCode.PATIENT_ALREADY_EXISTS:
                 return from_backend(res, "This caller already has a record. Verify their identity with verify_patient instead.")
@@ -372,7 +434,10 @@ class ToolExecutor:
             patient_id=self.state.verified_patient_id,
             slot_id=inp.slot_id,
             visit_type=inp.visit_type,
-            read_back=f"a {VISIT_LABELS[inp.visit_type]} with {slot['provider']} on {slot['spoken']}",
+            read_back=(
+                f"To confirm, I'll book a {VISIT_LABELS[inp.visit_type]} with {slot['provider']} "
+                f"on {slot['spoken']}. Shall I go ahead?"
+            ),
         )
         return self._awaiting(self.state.propose(op))
 
@@ -393,8 +458,8 @@ class ToolExecutor:
             appointment_id=inp.appointment_id,
             slot_id=inp.new_slot_id,
             read_back=(
-                f"move your {VISIT_LABELS[appt['visit_type']]} with {appt['provider']} on {appt['spoken']} "
-                f"to {slot['provider']} on {slot['spoken']}"
+                f"To confirm, I'll move your {VISIT_LABELS[appt['visit_type']]} with {appt['provider']} "
+                f"on {appt['spoken']} to {slot['provider']} on {slot['spoken']}. Shall I go ahead?"
             ),
         )
         return self._awaiting(self.state.propose(op))
@@ -411,13 +476,16 @@ class ToolExecutor:
             kind="cancel",
             patient_id=self.state.verified_patient_id,
             appointment_id=inp.appointment_id,
-            read_back=f"cancel your {VISIT_LABELS[appt['visit_type']]} with {appt['provider']} on {appt['spoken']}",
+            read_back=(
+                f"To confirm, I'll cancel your {VISIT_LABELS[appt['visit_type']]} with {appt['provider']} "
+                f"on {appt['spoken']}. Shall I go ahead?"
+            ),
         )
         return self._awaiting(self.state.propose(op))
 
     # ----------------------------------------------- mutations: phase 2 (commit)
 
-    async def _confirm(self, inp: ConfirmInput, caller_affirmed: bool) -> dict:
+    async def _confirm(self, inp: ConfirmInput) -> dict:
         state = self.state
         if inp.operation_id in state.completed:
             return error(
@@ -431,19 +499,22 @@ class ToolExecutor:
                 ErrorCode.STALE_CONFIRMATION,
                 "That confirmation no longer matches a current request. Re-check the details with the caller.",
             )
-        if state.emergency_detected or state.transferred or op.patient_id != state.verified_patient_id:
+        not_permitted = state.transferred or (
+            not op.is_identity and (state.emergency_detected or op.patient_id != state.verified_patient_id)
+        )
+        if not_permitted:
             state.invalidate_pending("not_permitted")
             return error(ErrorCode.STALE_CONFIRMATION, "This request can no longer be completed in this conversation.")
-        if not op.presented:
+        if not state.is_authorized(op):
             return error(
                 ErrorCode.CONFIRMATION_REQUIRED,
-                "The details have not been fully read back to the caller yet. Read them back and ask for confirmation.",
+                "The caller has not yet answered the read-back with a clear yes. Wait for their reply; "
+                "do not call confirm_operation in the same turn as the proposal.",
             )
-        if not caller_affirmed:
-            return error(
-                ErrorCode.CONFIRMATION_REQUIRED,
-                "The caller has not explicitly confirmed. Ask them to confirm the details with a clear yes.",
-            )
+        if op.kind == "verify":
+            return await self._commit_verify(op)
+        if op.kind == "register":
+            return await self._commit_register(op)
 
         res = await self._commit(op)
         if res.ok:

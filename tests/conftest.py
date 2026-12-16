@@ -117,3 +117,25 @@ def booked_count(conn, patient_id: int | None = None) -> int:
         sql += " AND patient_id = ?"
         params = (patient_id,)
     return conn.execute(sql, params).fetchone()[0]
+
+
+# ------------------------------------------- playing transport and caller
+# Proposals (appointment changes and identity checks) are confirmed only in
+# the caller's next turn, after the read-back reply was delivered in full.
+# The engine does this in real calls; executor-level tests use these helpers.
+
+
+async def confirm(ex: ToolExecutor, op_id: str, *, heard: bool = True, yes: bool = True) -> dict:
+    """The read-back reply is delivered (or not), then the caller's next turn is a strict yes (or not)."""
+    if heard:
+        ex.state.mark_presented(op_id)
+    ex.state.begin_turn(affirmed=yes)
+    return await ex.execute("confirm_operation", {"operation_id": op_id})
+
+
+async def verify(ex: ToolExecutor, identity: dict) -> dict:
+    """verify_patient, then the caller confirms the identity read-back."""
+    res = await ex.execute("verify_patient", identity)
+    if res.get("status") != "awaiting_confirmation":
+        return res
+    return await confirm(ex, res["operation_id"])

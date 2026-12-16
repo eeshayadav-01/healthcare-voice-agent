@@ -8,9 +8,9 @@ Two decisions are too important to leave to the model:
   negative could cost far more. The LLM is also told to escalate anything this
   list misses.
 * Explicit confirmation. `is_affirmation` decides whether this utterance
-  authorises a pending booking change. It is computed from the transcript,
-  never from LLM arguments, and anything hedged ("yes but...", "actually")
-  is not a yes.
+  authorises the pending proposal whose read-back the caller just heard. It
+  is computed from the transcript, never from LLM arguments, and only an
+  utterance that is nothing but a yes counts.
 """
 
 from __future__ import annotations
@@ -66,19 +66,38 @@ def detect_emergency(text: str) -> Emergency | None:
 
 # ------------------------------------------------------------ confirmation
 
-_YES = re.compile(
-    r"^(yes|yeah|yea|yep|yup|ya|sure|correct|right|ok|okay|confirm(ed)?|affirmative|absolutely|definitely|"
-    r"please do|go ahead|do it|book it|that'?s (right|correct|fine|good|perfect|it)|that works|sounds (good|great|right)|"
-    r"perfect|exactly|yes please|that is (right|correct))\b"
+# The whole utterance must be a confirmation: one or more of these phrases,
+# optionally led by a filler and followed by a courtesy. A yes followed by
+# anything else ("yes, the Thursday one", "sure, let me grab a pen", "yes book
+# it for my daughter") is not a yes to the read-back.
+_YES_PHRASE = (
+    r"(?:yes|yeah|yea|yep|yup|ya|sure|correct|right|ok|okay|alright|all right|confirm|confirmed|affirmative|"
+    r"absolutely|definitely|exactly|perfect|please|please do|go ahead|go for it|do it|do that|"
+    r"(?:that|it) ?(?:'?s|is) (?:right|correct|fine|good|perfect|it)|it is|that is|yes it is|yes that is|"
+    r"that works|that's great|sounds (?:good|great|right|perfect)|that sounds (?:good|great|right|perfect))"
 )
-# Anything that signals a change of mind, a correction or doubt cancels the yes.
-_HEDGE = re.compile(
-    r"\b(no|not|don'?t|wait|hold on|actually|but|instead|change|different|other|rather|wrong|cancel that|"
-    r"hmm|maybe|not sure|unsure|later|or|another|else|what about|how about|earlier)\b|\?"
-)
+# Naming the action ("cancel it") counts only for a read-back of that action,
+# so a yes can never fit one proposal and not another.
+_ACTION_VERBS = {"book": "book", "cancel": "cancel", "reschedule": "move|reschedule|change", "register": "create|register"}
+_COURTESY = r"(?:\s(?:please|thanks|thank you|thank you so much|thanks so much))?"
 
 
-def is_affirmation(text: str) -> bool:
-    t = re.sub(r"[.!,]+", " ", text.lower()).strip()
-    t = re.sub(r"\s+", " ", t)
-    return bool(_YES.match(t)) and not _HEDGE.search(t) and len(t.split()) <= 12
+def _yes_pattern(action: str | None) -> re.Pattern[str]:
+    phrase = _YES_PHRASE
+    verbs = _ACTION_VERBS.get(action or "")
+    if verbs:
+        phrase = rf"(?:{_YES_PHRASE}|(?:go ahead and )?(?:{verbs}) (?:it|that|them))"
+    return re.compile(rf"^(?:(?:um|uh|oh|ah|mm|hmm)\s)?{phrase}(?:\s{phrase})*{_COURTESY}$")
+
+
+def is_affirmation(text: str, action: str | None = None) -> bool:
+    """True only when the whole utterance is a plain yes to a read-back of `action`.
+
+    `action` is the pending operation's kind (book, cancel, reschedule, verify,
+    register), from session state.
+    """
+    if "?" in text:
+        return False
+    t = re.sub(r"[^\w\s']+", " ", text.lower())
+    t = re.sub(r"\s+", " ", t).strip()
+    return bool(_yes_pattern(action).match(t))

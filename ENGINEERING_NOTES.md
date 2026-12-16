@@ -19,7 +19,7 @@ Browser voice UI (CP3) ──┐
   Web Speech API STT/TTS │
 Text CLI (CP2)  ─────────┼──►  ConversationEngine (CP2)
 Live eval harness (CP4) ─┘       1. deterministic emergency/crisis check ── fixed script, no LLM
-                                 2. caller_affirmed = is_affirmation(caller's own words)
+                                 2. begin_turn(is_affirmation(caller's own words)): keep or cancel the pending proposal
                                  3. Claude tool loop (claude-opus-5-5, Messages API)
                                       │ every tool call
                                       ▼
@@ -129,10 +129,14 @@ streaming pipeline back (see §9).
 | Atomic reschedule | Insert-new and mark-old happen in one transaction; any failure rolls back both | `test_reschedule_is_atomic_when_a_later_write_fails` (a temporary SQL trigger forces a failure *after* the insert) |
 | Ownership | Service checks `appointment.patient_id == patient_id` inside the transaction. The executor never accepts `patient_id` from the LLM; it injects it from the session | `test_ownership_enforced_for_read_and_mutations`, `test_cannot_touch_another_patients_appointment`, `test_llm_cannot_supply_patient_id` |
 | Identity before access | Appointment tools return `NOT_VERIFIED` unless the session is verified | `test_patient_data_and_mutations_require_verification` |
-| Identity change clears state | Any verify attempt for a different identity clears the old verification and the pending operation, even if the new attempt fails | `test_identity_change_clears_verification_and_pending`, `test_failed_attempt_as_someone_else_ends_previous_identity` |
+| Identity change clears state | Proposing a check for another identity supersedes the pending operation; a confirmed check for a different identity clears the old verification, even if it fails | `test_identity_change_clears_verification_and_pending`, `test_failed_attempt_as_someone_else_ends_previous_identity` |
+| Identity is confirmed before lookup (CP6) | `verify_patient` and `register_patient` only propose; the app reads the details back and the lookup or insert runs after the caller's yes, so a misheard name costs no attempt | `test_identity_read_back_comes_before_any_lookup`, `test_a_misheard_identity_the_caller_rejects_costs_no_attempt`, `test_registration_creates_the_record_only_after_the_caller_confirms` |
+| One record per verified identity (CP6) | Verification and registration use the same name normalisation; verification refuses when several records match | `test_register_rejects_a_name_that_verifies_as_an_existing_patient`, `test_verify_refuses_when_several_records_match_name_and_dob`, `test_ambiguous_identity_is_not_verified_and_not_explained` |
+| Lockout can't be bypassed (CP6) | Registration is refused after two failed verifications | `test_registration_is_refused_after_verification_lockout` |
 | Confirmation before mutation | Two-phase: book/reschedule/cancel only *propose*; `confirm_operation` commits | `test_proposal_does_not_write`, `test_full_booking_requires_presentation_and_affirmation` |
-| Interrupted read-back ≠ confirmation | `presented` is set only by the transport after uninterrupted delivery | `test_interrupted_read_back_cannot_be_confirmed` |
-| "Yes" comes from the caller, not the model | `caller_affirmed` is computed by the engine from the caller's latest utterance (CP2); one yes authorises exactly one change | engine tests with a scripted model that confirms too early or twice |
+| The caller hears exactly what will execute (CP6) | A round that creates a proposal ends the model's turn; the reply is the read-back built from validated data, never model text | `test_proposal_reply_is_always_the_read_back_not_model_text`, `test_model_cannot_propose_and_confirm_in_one_turn` |
+| Interrupted read-back ≠ confirmation | `presented` is set only by the transport after uninterrupted delivery; an interruption cancels the proposal (CP6) | `test_interrupted_read_back_cannot_be_confirmed`, `test_interruption_cancels_the_proposal_and_the_model_is_told` |
+| A yes answers only the read-back just heard (CP6) | `SessionState.begin_turn` keeps a proposal only into the caller's next turn, only if it was delivered and that turn is a strict yes; anything else cancels it. The yes comes from the caller's words, never the model; one yes authorises one change | `test_yes_to_a_later_question_does_not_confirm_an_earlier_read_back`, `test_unrelated_reply_does_not_stand_in_for_an_interrupted_read_back`, `test_yes_is_only_valid_for_the_turn_right_after_the_read_back`, `test_an_empty_turn_ends_the_confirmation_window` |
 | Changed details invalidate confirmation | Operation fingerprint = (kind, patient, appointment, slot, visit type); a new proposal supersedes the old one | `test_changing_details_invalidates_previous_confirmation`, `test_visit_type_change_also_invalidates` |
 | No duplicate mutation | Executor keeps a completed-operation ledger (`DUPLICATE_OPERATION`); backend has an idempotency ledger keyed by the operation id | `test_duplicate_confirm_executes_once`, `test_concurrent_retries_with_same_key_execute_once`, `test_timeout_after_commit_does_not_double_book` |
 | No false success | Every client failure becomes a `BackendResult` with a code; on `BACKEND_FAILURE` the message to the LLM says "do not tell the caller it succeeded"; after an LLM failure the engine describes any committed change from trusted state, never from model text | `test_backend_failure_is_never_reported_as_success_and_retry_is_safe`, engine degradation tests |
@@ -147,14 +151,45 @@ disabled in turn, and the suite failed as expected:
 - `caller_affirmed` check removed: 1 failure
 - backend ownership check removed: 3 failures (service, API, executor)
 
-### Who decides "the caller said yes"?
-`confirm_operation` takes `caller_affirmed: bool` from the **conversation
-engine**, never from LLM arguments. The engine computes it from the
-caller's own latest utterance with a conservative deterministic classifier
-(`guardrails.is_affirmation`). "Yes, but make it 3 PM" and "Actually, wait"
-are *not* affirmations. A false negative only causes a re-ask (safe); a
-false positive would be a wrong booking (unsafe), so the classifier is
-biased toward "no".
+**The same check for CP6** (221 tests; each change applied alone, then reverted):
+- authorization check in `confirm_operation` removed: 2 failures
+- `begin_turn` never cancels a proposal: 9
+- yes-check back to "starts with a yes-word": 15
+- model text spoken instead of the app's read-back: 18
+- interruption no longer cancels: 2
+- registration ignores the lockout: 1
+- verification picks the first of several matches: 2
+- registration back to the old name rule: 3
+- `/clinic` always mounted: 1
+- `mark_presented` accepting a report from an earlier turn: 0. That check is
+  a backstop: `begin_turn` already cancels a proposal that wasn't heard
+  before the caller spoke again, so there is nothing left to mark.
+
+### Who decides "the caller said yes"? (reworked in CP6)
+The code review of PR #1 found the V1 version too loose: any reply sent
+while a proposal was unconfirmed counted as its read-back, and a yes could
+confirm it turns later, as the answer to a different question. Since CP6:
+- **The app writes the read-back.** When a tool round creates a proposal,
+  the engine ends the model's turn and replies with a question built from
+  the validated details. The model never words what the caller confirms.
+- **The yes must answer that read-back.** At the start of each caller turn,
+  `SessionState.begin_turn` keeps the proposal only if its read-back was
+  delivered in the previous reply and this turn is a yes. Otherwise it is
+  cancelled, and a system note tells the model why (manual test issue 2:
+  without it the model kept re-confirming and then hung up).
+- **The yes is strict.** `guardrails.is_affirmation` needs the *whole*
+  utterance to be a confirmation ("yes", "yeah that's right", "okay go
+  ahead, thanks"). "Sure, let me grab a pen", "Yes, the Thursday one" and
+  "Yes book it for my daughter" are not. A phrase that names an action
+  ("yes, please cancel it") counts only when it matches the pending
+  operation, so one yes can't fit one read-back and not another. Every yes
+  the live eval's scripted caller uses passes.
+- **The same applies to identity.** Name and date of birth are read back by
+  the app and confirmed before the lookup runs.
+
+The trade-off: a false negative now cancels the proposal, and the caller
+hears the read-back again after the model re-proposes. That costs a turn;
+a false positive would be a wrong booking.
 
 ### The "timeout after commit" problem
 For a mutation, a timeout is ambiguous: the backend may have committed and
@@ -192,7 +227,7 @@ raises `ReadTimeout`.
   probe, medium effort had a 2.0 s median on an opening turn vs 0.65 s at
   low with the final prompt (measured, n=12 each, one turn type).
 - **Manual tool loop on the Messages API**, not the SDK tool runner or a
-  hosted agent: the loop has to inject `caller_affirmed`, enforce a turn
+  hosted agent: the loop has to run `begin_turn`, speak read-backs itself, enforce a turn
   deadline (30 s) and a round cap (8), log every call, and stop on refusal.
   History is append-only (thinking blocks passed back unchanged), which
   keeps both prompt caching and thinking-block validity intact.
@@ -333,12 +368,12 @@ integrity.
   without echo cancellation, at the cost of natural barge-in.
 - **Interruption:** the caller interrupts with a button or Esc; playback
   stops and listening starts.
-- **Read-back delivery is reported by the transport:** when a reply carries
-  a proposal, the server returns `awaiting_confirmation`; the page reports
-  `delivered` only after the utterance finished speaking (or was rendered,
-  with speech off). A cut-off read-back is reported as `interrupted` and
-  cannot be confirmed (tested at the engine/executor level; the browser
-  side is manual).
+- **Read-back delivery is reported by the transport:** only a reply that is
+  an app-written read-back carries `awaiting_confirmation` (since CP6); the
+  page reports `delivered` only after the utterance finished speaking (or
+  was rendered, with speech off). A cut-off read-back is reported as
+  `interrupted`, which cancels the proposal (tested at the engine/executor
+  and HTTP level; the browser side is manual).
 - **Demo controls:** a text fallback, a debug panel (tool calls, latency,
   state) and an outage switch that makes the backend transport fail.
 - Voice behaviour in Chrome is tested by hand by the project owner; no
@@ -352,6 +387,13 @@ integrity.
   is *not* authentication; anyone who knows a patient's name and DOB can
   pass. Production would need stronger factors (one-time codes to a phone
   on file, caller-ID checks, and so on).
+- **The mock backend has no authentication** and trusts any `patient_id` it
+  is sent. The demo web app reaches it in-process and, since CP6, mounts it
+  at `/clinic` only with `CLINIC_EXPOSE_BACKEND=true`. The reset endpoint
+  is off unless `CLINIC_ENABLE_ADMIN=true`.
+- **Registration still reveals that a record exists** ("already has a
+  record"), and the misheard-name hint reveals a near match. Both are
+  scheduled for CP8.
 - **Not a phone system.** Browser STT/TTS only, Chrome-specific, no
   telephony, no streaming partial transcripts, no VAD barge-in.
   End-to-end voice latency was not measured; the numbers in §7 are
@@ -376,8 +418,6 @@ integrity.
   deployment. Name matching loads all patients into Python.
 - **Fixed slots:** all visit types use 30-minute slots, providers accept
   every visit type, and there is no same-patient overlap check.
-- **Registration needs no explicit confirmation** (only bookings, changes
-  and cancellations do). Its read-back is a prompt-level rule.
 - **FAQ matching is keyword-based.** A miss leads to "I don't have that
   information" plus a transfer offer, never an invented answer.
 
@@ -387,10 +427,12 @@ integrity.
 
 - **"How do you stop the LLM from booking something the caller didn't
   agree to?"** Mutations are two-phase. The tool call only *proposes*, and
-  the commit requires three facts the LLM can't fake:
-  1. the read-back was fully delivered (reported by the transport);
-  2. the caller's own words affirmed it (classified by code);
-  3. the operation fingerprint still matches.
+  the commit requires facts the LLM can't fake:
+  1. the read-back was written by the app from validated data, not by the
+     model;
+  2. it was fully delivered (reported by the transport);
+  3. the caller's very next turn was a plain yes (classified by code);
+  4. the operation fingerprint still matches.
 
   A prompt instruction is the first line of defence, not the guarantee.
 - **"What if the model calls the tool twice?"** Identical proposals return

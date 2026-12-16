@@ -93,7 +93,9 @@ def create_web_app(
     sessions: dict[str, Session] = {}
 
     app = FastAPI(title="Sunrise Family Clinic voice receptionist (demo)")
-    app.mount("/clinic", backend)  # inspect the mock backend directly at /clinic/docs
+    if settings.expose_backend:
+        # Debugging only: no authentication, and it trusts any patient_id.
+        app.mount("/clinic", backend)  # inspect the mock backend at /clinic/docs
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     def get(session_id: str) -> Session:

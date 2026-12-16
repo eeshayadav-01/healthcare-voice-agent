@@ -43,16 +43,26 @@ def pending_id(engine):
     return engine.state.pending.id
 
 
+async def verify(engine, identity=MARIA_1):
+    """Turns 1-2: the caller gives name and DOB, hears the identity read-back, says yes."""
+    engine.provider.script[:0] = [[("verify_patient", identity)]]
+    res = await engine.handle("Hi, it's Maria Garcia, March 14 1985")
+    assert res.awaiting_confirmation == pending_id(engine) and "Is that right?" in res.reply
+    engine.mark_delivered(res.awaiting_confirmation)
+    engine.provider.script[:0] = [[("confirm_operation", {"operation_id": pending_id(engine)})], "Thanks, Maria. What can I do for you?"]
+    res = await engine.handle("Yes, that's right.")
+    assert engine.state.is_verified, res
+    return res
+
+
 async def propose(engine, service, conn):
-    """Turn 1: verify + propose a booking; return the slot id."""
+    """Verify, then propose a booking (its read-back not yet delivered); return the slot id."""
+    await verify(engine)
     slot = free_slot_ids(service)[0]
-    engine.provider.script[:0] = [
-        [("verify_patient", MARIA_1)],
-        [("book_appointment", {"slot_id": slot, "visit_type": "follow_up"})],
-        "A follow-up with Dr. Patel on Monday at 8 AM. Shall I go ahead?",
-    ]
-    res = await engine.handle("Hi, Maria Garcia, March 14 1985, book a follow-up Monday at 8")
+    engine.provider.script[:0] = [[("book_appointment", {"slot_id": slot, "visit_type": "follow_up"})]]
+    res = await engine.handle("Book a follow-up Monday at 8")
     assert res.awaiting_confirmation == pending_id(engine)
+    assert res.reply == engine.state.pending.read_back
     return slot
 
 
@@ -92,10 +102,11 @@ async def test_confirm_before_read_back_delivered_is_refused(app, faq, clock, se
     engine, _ = make_engine(app, faq, clock, [])
     before = booked_count(conn)
     await propose(engine, service, conn)
+    op = pending_id(engine)
     # Transport never reported delivery (e.g. caller barged in mid read-back).
-    engine.provider.script += [lambda: [("confirm_operation", {"operation_id": pending_id(engine)})], "Let me repeat that."]
+    engine.provider.script += [[("confirm_operation", {"operation_id": op})], "Let me repeat that."]
     res = await engine.handle("yes")
-    assert res.tool_calls[-1]["code"] == "CONFIRMATION_REQUIRED"
+    assert res.tool_calls[-1]["code"] == "STALE_CONFIRMATION"
     assert booked_count(conn) == before
 
 
@@ -103,24 +114,42 @@ async def test_hedged_yes_is_not_confirmation(app, faq, clock, service, conn):
     engine, _ = make_engine(app, faq, clock, [])
     before = booked_count(conn)
     await propose(engine, service, conn)
-    engine.mark_delivered(pending_id(engine))
-    engine.provider.script += [lambda: [("confirm_operation", {"operation_id": pending_id(engine)})], "Which time instead?"]
+    engine.mark_delivered(op := pending_id(engine))
+    engine.provider.script += [[("confirm_operation", {"operation_id": op})], "Which time instead?"]
     res = await engine.handle("Yes, but actually make it 3 PM instead")
-    assert res.tool_calls[-1]["code"] == "CONFIRMATION_REQUIRED"
+    assert res.tool_calls[-1]["code"] == "STALE_CONFIRMATION"
     assert booked_count(conn) == before
 
 
 async def test_model_cannot_propose_and_confirm_in_one_turn(app, faq, clock, service, conn):
-    slot = free_slot_ids(service)[0]
-    engine, _ = make_engine(app, faq, clock, [[("verify_patient", MARIA_1)]])
+    # A proposal ends the model's turn: it gets no further round in which to confirm.
+    engine, provider = make_engine(app, faq, clock, [])
+    await verify(engine)
     before = booked_count(conn)
+    slot = free_slot_ids(service)[0]
     engine.provider.script += [
         [("book_appointment", {"slot_id": slot, "visit_type": "follow_up"})],
         lambda: [("confirm_operation", {"operation_id": pending_id(engine)})],
         "Done!",
     ]
-    res = await engine.handle("Yes, book Monday at 8 for Maria Garcia, March 14 1985")
-    assert res.tool_calls[-1]["code"] == "CONFIRMATION_REQUIRED"
+    res = await engine.handle("Yes, book Monday at 8")
+    assert [c["tool"] for c in res.tool_calls] == ["book_appointment"]
+    assert res.reply == engine.state.pending.read_back
+    assert len(provider.script) == 2  # the scripted confirm was never requested
+    assert booked_count(conn) == before
+
+
+async def test_confirm_in_the_same_round_as_the_proposal_is_refused(app, faq, clock, service, conn):
+    engine, _ = make_engine(app, faq, clock, [])
+    await verify(engine)
+    before = booked_count(conn)
+    slot = free_slot_ids(service)[0]
+    engine.provider.script += [[
+        ("book_appointment", {"slot_id": slot, "visit_type": "follow_up"}),
+        ("confirm_operation", {"operation_id": "op_guess"}),
+    ]]
+    res = await engine.handle("Yes, book Monday at 8")
+    assert res.tool_calls[-1]["ok"] is False
     assert booked_count(conn) == before
 
 
@@ -146,12 +175,12 @@ async def test_correction_supersedes_pending_proposal(app, faq, clock, service, 
     other = free_slot_ids(service, 2)[1]
     engine.provider.script += [
         [("book_appointment", {"slot_id": other, "visit_type": "follow_up"})],
-        "OK, 8:30 instead. Shall I go ahead?",
         lambda: [("confirm_operation", {"operation_id": old})],
         "Sorry, let me re-check.",
     ]
     res = await engine.handle("Actually, make it 8:30")
     assert res.awaiting_confirmation and res.awaiting_confirmation != old
+    engine.mark_delivered(res.awaiting_confirmation)
     res = await engine.handle("yes")
     assert res.tool_calls[-1]["code"] == "STALE_CONFIRMATION"
 
@@ -168,7 +197,6 @@ def deliver(engine, res):
         engine.mark_delivered(res.awaiting_confirmation)
 
 
-@pytest.mark.xfail(strict=True, reason="Known defect (code review finding 1-2): read-back not bound to the next caller turn. Fix in CP6.")
 async def test_unrelated_reply_does_not_stand_in_for_an_interrupted_read_back(app, faq, clock, service, conn):
     engine, _ = make_engine(app, faq, clock, [])
     before = booked_count(conn)
@@ -182,25 +210,26 @@ async def test_unrelated_reply_does_not_stand_in_for_an_interrupted_read_back(ap
     assert booked_count(conn) == before
 
 
-@pytest.mark.xfail(strict=True, reason="Known defect (code review finding 1-2): read-back not bound to the next caller turn. Fix in CP6.")
-async def test_proposal_whose_reply_omits_the_read_back_cannot_be_confirmed(app, faq, clock, service, conn):
-    engine, _ = make_engine(app, faq, clock, [])
-    before = booked_count(conn)
+async def test_proposal_reply_is_always_the_read_back_not_model_text(app, faq, clock, service, conn):
+    # Before CP6 the model wrote the read-back, and a reply that omitted the
+    # provider, day and time could still be confirmed. Now the engine speaks
+    # the read-back from validated data, and a model question asked in the
+    # same turn is never spoken.
+    engine, provider = make_engine(app, faq, clock, [])
+    await verify(engine)
     slot = free_slot_ids(service)[0]
     engine.provider.script += [
-        [("verify_patient", MARIA_1)],
         [("book_appointment", {"slot_id": slot, "visit_type": "follow_up"})],
         "Before I book that, is this about a new problem?",  # no provider, day or time spoken
     ]
-    deliver(engine, await engine.handle("Maria Garcia, March 14 1985, a follow-up Monday at 8 please"))
-    op = pending_id(engine)
-    engine.provider.script += [[("confirm_operation", {"operation_id": op})], "Booked."]
-    res = await engine.handle("yes")
-    assert res.tool_calls[-1]["ok"] is False
-    assert booked_count(conn) == before
+    res = await engine.handle("a follow-up Monday at 8 please")
+    op = engine.state.pending
+    assert res.reply == op.read_back and "Dr. " in res.reply and "Shall I go ahead?" in res.reply
+    assert provider.script == ["Before I book that, is this about a new problem?"]  # never requested
+    assert engine.history[-1] == {"role": "assistant", "content": op.read_back}
+    assert_history_valid(engine.history)
 
 
-@pytest.mark.xfail(strict=True, reason="Known defect (code review finding 1-2): read-back not bound to the next caller turn. Fix in CP6.")
 async def test_yes_to_a_later_question_does_not_confirm_an_earlier_read_back(app, faq, clock, service, conn):
     engine, _ = make_engine(app, faq, clock, [])
     before = booked_count(conn)
@@ -284,12 +313,15 @@ async def test_runaway_tool_loop_is_capped(app, faq, clock):
 
 async def test_backend_outage_reaches_model_as_error(app, faq, clock):
     transport = FaultyTransport(httpx.ASGITransport(app=app), "/patients/verify", "before")
-    engine, provider = make_engine(
-        app, faq, clock, [[("verify_patient", MARIA_1)], "Our system is down, sorry."], transport=transport
-    )
+    engine, provider = make_engine(app, faq, clock, [[("verify_patient", MARIA_1)]], transport=transport)
     res = await engine.handle("Maria Garcia, March 14 1985")
+    assert res.tool_calls[0]["ok"] and res.awaiting_confirmation  # proposing makes no backend call
+    engine.mark_delivered(op := res.awaiting_confirmation)
+    engine.provider.script += [[("confirm_operation", {"operation_id": op})], "Our system is down, sorry."]
+    res = await engine.handle("yes")
     assert res.tool_calls[0]["code"] == "BACKEND_FAILURE"
     assert not engine.state.is_verified
+    assert engine.state.failures["verify_identity"] == 0  # an outage is not a failed attempt
 
 
 async def test_after_transfer_session_is_over(app, faq, clock):
@@ -333,7 +365,6 @@ def test_non_affirmations(text):
     assert not guardrails.is_affirmation(text)
 
 
-@pytest.mark.xfail(strict=True, reason="Known defect (code review finding 2): is_affirmation too permissive. Fix in CP6.")
 @pytest.mark.parametrize(
     "text",
     [
@@ -349,6 +380,29 @@ def test_non_affirmations(text):
 )
 def test_yes_word_followed_by_something_else_is_not_confirmation(text):
     assert not guardrails.is_affirmation(text)
+    assert not guardrails.is_affirmation(text, "book")
+
+
+# The live eval's scripted caller says these; real callers do too.
+@pytest.mark.parametrize("text", ["Yes, please go ahead.", "Yes, that's right, go ahead.", "Please.", "Yes go ahead please"])
+def test_polite_confirmations(text):
+    assert guardrails.is_affirmation(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "action", "expected"),
+    [
+        ("Yes, please cancel it.", "cancel", True),
+        ("Yes, please cancel it.", "book", False),  # names a different action
+        ("Go ahead and book it", "book", True),
+        ("Book it", "cancel", False),
+        ("Yes, move it", "reschedule", True),
+        ("Yes, cancel it", None, False),
+        ("Yes, cancel it and book Friday", "cancel", False),
+    ],
+)
+def test_naming_the_action_counts_only_for_that_action(text, action, expected):
+    assert guardrails.is_affirmation(text, action) is expected
 
 
 @pytest.mark.parametrize(
@@ -401,3 +455,59 @@ async def test_engine_strips_planning_note_but_keeps_history(app, faq, clock):
     res = await engine.handle("I want to book a physical")
     assert res.reply == "Sure. What's your full name and date of birth?"
     assert engine.history[-1]["content"][0]["text"].startswith("Need identity first.")  # history is append-only, unedited
+
+
+# ------------------------------------ cancelled proposals are explained (CP6)
+
+
+def last_user_text(provider) -> str:
+    """The caller's message (plus any system note) in the latest turn, skipping tool results."""
+    for msg in reversed(provider.calls[-1]):
+        content = msg["content"]
+        if msg["role"] == "user" and (isinstance(content, str) or content[0].get("type") == "text"):
+            return content if isinstance(content, str) else " ".join(b["text"] for b in content)
+    return ""
+
+
+async def test_interruption_cancels_the_proposal_and_the_model_is_told(app, faq, clock, service, conn):
+    # Manual test issue 2: the model was never told, kept re-confirming and hung up.
+    engine, provider = make_engine(app, faq, clock, [])
+    await propose(engine, service, conn)
+    op = pending_id(engine)
+    engine.mark_interrupted(op)
+    assert engine.state.pending is None and engine.state.invalidated[op] == "interrupted"
+    engine.provider.script += ["Sorry, go ahead."]
+    await engine.handle("wait, what time was that")
+    assert "interrupted the read-back" in last_user_text(provider)
+
+
+async def test_a_no_cancels_the_proposal_and_the_model_is_told(app, faq, clock, service, conn):
+    engine, provider = make_engine(app, faq, clock, [])
+    await propose(engine, service, conn)
+    engine.mark_delivered(op := pending_id(engine))
+    engine.provider.script += ["No problem. What would work better?"]
+    await engine.handle("No, not Monday")
+    assert engine.state.invalidated[op] == "not_confirmed"
+    assert "did not answer the read-back with a clear yes" in last_user_text(provider)
+
+
+async def test_an_empty_turn_ends_the_confirmation_window(app, faq, clock, service, conn):
+    engine, provider = make_engine(app, faq, clock, [])
+    before = booked_count(conn)
+    await propose(engine, service, conn)
+    engine.mark_delivered(op := pending_id(engine))
+    assert (await engine.handle("")).reply  # silence / nothing recognised
+    engine.provider.script += [[("confirm_operation", {"operation_id": op})], "Hmm."]
+    res = await engine.handle("yes")
+    assert res.tool_calls[-1]["code"] == "STALE_CONFIRMATION" and booked_count(conn) == before
+    assert "clear yes" in last_user_text(provider) or "not acted on" in last_user_text(provider)
+
+
+async def test_identity_read_back_answered_with_a_correction_verifies_nobody(app, faq, clock):
+    engine, _ = make_engine(app, faq, clock, [[("verify_patient", {"full_name": "Maria Gracia", "date_of_birth": "1985-03-14"})]])
+    res = await engine.handle("Maria Gracia, March 14 1985")
+    engine.mark_delivered(op := res.awaiting_confirmation)
+    engine.provider.script += [[("confirm_operation", {"operation_id": op})], "Sorry, could you spell that?"]
+    res = await engine.handle("No, it's Garcia, G A R C I A")
+    assert res.tool_calls[-1]["code"] == "STALE_CONFIRMATION"
+    assert not engine.state.is_verified and engine.state.failures["verify_identity"] == 0

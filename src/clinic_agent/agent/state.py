@@ -5,11 +5,19 @@ state decides what is currently permitted:
 
   * verified_patient_id: set only by a successful verification. The LLM never
     sees or supplies it, and it is injected into backend calls.
-  * pending: at most one proposed mutation awaiting confirmation. It is
-    bound to the exact details read back (fingerprint) and to the patient.
-    Any new proposal, identity change, emergency or transfer invalidates it.
-  * presented: set by the transport only after the read-back turn was fully
+  * pending: at most one proposed action awaiting confirmation: an
+    appointment change, or an identity check (verify/register). It is bound
+    to the exact details read back (fingerprint) and to the patient. Any new
+    proposal, identity change, emergency or transfer invalidates it.
+  * read-back: the engine, not the model, speaks the confirmation question,
+    built from the validated details, as the whole reply of the turn in
+    which the proposal was made (`PendingOperation.turn`).
+  * presented: set by the transport only after that reply was fully
     delivered. An interrupted read-back is not a read-back.
+  * authorization (`begin_turn`): a proposal survives into the next caller
+    turn only if its read-back was delivered and that turn is a strict yes.
+    Anything else (no, a question, a correction, silence, an interruption)
+    cancels it. Authorization is valid for that one turn only.
   * completed: executed operation ids, so a repeated confirm can never execute
     twice (the backend's idempotency key is the second line of defence).
   * failures: per-step counters that drive "offer a human after 2 failures".
@@ -24,19 +32,27 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Literal
 
-OperationKind = Literal["book", "reschedule", "cancel"]
+OperationKind = Literal["book", "reschedule", "cancel", "verify", "register"]
+IDENTITY_KINDS = ("verify", "register")
 
 
 @dataclass
 class PendingOperation:
     kind: OperationKind
-    patient_id: int
-    read_back: str
+    read_back: str  # the full confirmation question the engine speaks
+    patient_id: int | None = None  # appointment changes only
     slot_id: int | None = None
     appointment_id: int | None = None
     visit_type: str | None = None
+    identity: dict | None = None  # verify/register: the details as the caller gave them
     id: str = field(default_factory=lambda: f"op_{uuid.uuid4().hex[:12]}")
+    turn: int = 0  # caller turn in which it was proposed (and so read back)
     presented: bool = False
+    authorized_turn: int | None = None
+
+    @property
+    def is_identity(self) -> bool:
+        return self.kind in IDENTITY_KINDS
 
     @property
     def fingerprint(self) -> str:
@@ -46,13 +62,15 @@ class PendingOperation:
             "slot_id": self.slot_id,
             "appointment_id": self.appointment_id,
             "visit_type": self.visit_type,
+            "identity": self.identity,
         }
-        return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+        return hashlib.sha256(json.dumps(material, sort_keys=True, default=str).encode()).hexdigest()
 
 
 @dataclass
 class SessionState:
     session_id: str = field(default_factory=lambda: f"sess_{uuid.uuid4().hex[:12]}")
+    turn: int = 0  # caller turns so far
     verified_patient_id: int | None = None
     verified_first_name: str | None = None
     pending: PendingOperation | None = None
@@ -86,28 +104,69 @@ class SessionState:
 
     # ----------------------------------------------------------- operations
 
+    def begin_turn(self, affirmed: bool) -> str | None:
+        """Start a caller turn. Returns why a pending proposal was cancelled, if one was.
+
+        `affirmed` must come from the caller's own words (guardrails), never
+        from the model. A proposal carries over only as the answer to its own
+        read-back: delivered in the previous reply and answered with a strict yes.
+        """
+        self.turn += 1
+        op = self.pending
+        if op is None:
+            return None
+        if not op.presented:
+            reason = "not_heard"
+        elif op.turn != self.turn - 1 or op.authorized_turn is not None:
+            reason = "expired"
+        elif not affirmed:
+            reason = "not_confirmed"
+        else:
+            op.authorized_turn = self.turn
+            self.log("operation_authorized", operation_id=op.id)
+            return None
+        self.invalidate_pending(reason)
+        return reason
+
+    def is_authorized(self, op: PendingOperation) -> bool:
+        return op.presented and op.authorized_turn == self.turn
+
     def propose(self, op: PendingOperation) -> PendingOperation:
-        """Register a mutation awaiting confirmation.
+        """Register an action awaiting confirmation.
 
         Re-proposing identical details (e.g. the LLM repeating a tool call)
-        returns the existing operation, keeping its id and presented state.
-        Anything different supersedes, and so invalidates, the old one.
+        returns the existing operation, keeping its id, presented and
+        authorized state. Anything different supersedes, and so invalidates,
+        the old one.
         """
         if self.pending is not None:
             if self.pending.fingerprint == op.fingerprint:
                 return self.pending
             self.invalidate_pending("superseded")
+        op.turn = self.turn
         self.pending = op
         self.log("operation_proposed", operation_id=op.id, kind=op.kind)
         return op
 
     def mark_presented(self, operation_id: str | None = None) -> bool:
-        """Called by the transport once the read-back was fully delivered."""
-        if self.pending is None or (operation_id and self.pending.id != operation_id):
+        """Called by the transport once the read-back was fully delivered.
+
+        Only the reply of the current turn can carry a read-back: a delivery
+        report that arrives after the caller has spoken again is refused.
+        """
+        op = self.pending
+        if op is None or (operation_id and op.id != operation_id) or op.turn != self.turn:
             return False
-        self.pending.presented = True
-        self.log("operation_presented", operation_id=self.pending.id)
+        op.presented = True
+        self.log("operation_presented", operation_id=op.id)
         return True
+
+    def take_pending(self) -> PendingOperation:
+        """Remove the pending identity check once it has been carried out."""
+        assert self.pending is not None
+        op, self.pending = self.pending, None
+        self.log("operation_completed", operation_id=op.id, kind=op.kind)
+        return op
 
     def invalidate_pending(self, reason: str) -> None:
         if self.pending is not None:
