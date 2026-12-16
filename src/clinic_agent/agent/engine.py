@@ -43,7 +43,7 @@ from clinic_agent.agent.prompt import GREETING, build_tools, system_prompt
 from clinic_agent.agent.state import SessionState
 from clinic_agent.clock import clinic_today
 from clinic_agent.observability import emit, timer
-from clinic_agent.tools.executor import ToolExecutor
+from clinic_agent.tools.executor import CHANGE_LABELS, ToolExecutor, describe_outcome
 
 MAX_TOOL_ROUNDS = 8
 TURN_DEADLINE_S = 30.0
@@ -56,7 +56,6 @@ SORRY_HANDOFF = (
 )
 AFTER_TRANSFER = "Your request has been passed to our front desk staff, and they will follow up with you. Goodbye."
 EMPTY_INPUT = "Sorry, I didn't catch that. Could you say it again?"
-CHANGE_LABELS = {"book": "booking", "reschedule": "change to your appointment", "cancel": "cancellation"}
 # Tool results for a turn cut short (review finding 8: a commit may have landed).
 INTERRUPTED_UNKNOWN = (
     "Interrupted while the change was being sent: it may or may not have been made. Do not say it succeeded or "
@@ -271,7 +270,7 @@ class ConversationEngine:
         # never from the model, so the caller isn't left guessing (or rebooking).
         new = [self.state.completed[k] for k in self.state.completed if k not in completed_before]
         if new:
-            reply = f"{_describe_outcome(new[-1])} Is there anything else I can help with?"
+            reply = f"{describe_outcome(new[-1])} Is there anything else I can help with?"
         elif unknown is not None and self.llm_failures < MAX_LLM_FAILURES:
             reply = (
                 f"I'm sorry, I'm having trouble on my end, and I couldn't confirm whether your "
@@ -296,7 +295,7 @@ class ConversationEngine:
             return reply
         emit(self.session_id, "closing_replaced")
         new = [self.state.completed[k] for k in self.state.completed if k not in completed_before]
-        return f"{_describe_outcome(new[-1])} {AFTER_TRANSFER}" if new else AFTER_TRANSFER
+        return f"{describe_outcome(new[-1])} {AFTER_TRANSFER}" if new else AFTER_TRANSFER
 
     def _close_dangling_tool_use(self, commit_unknown: bool = False) -> None:
         """Keep history valid: every tool_use must be answered by a tool_result.
@@ -365,14 +364,3 @@ def strip_planning_note(text: str) -> str:
 
 def _block_get(block: object, key: str) -> object:
     return block.get(key) if isinstance(block, dict) else getattr(block, key, None)
-
-
-def _describe_outcome(outcome: dict) -> str:
-    if "booked" in outcome:
-        a = outcome["booked"]
-        return f"Your appointment with {a['provider']} on {a['when']} is booked."
-    if "rescheduled_to" in outcome:
-        a = outcome["rescheduled_to"]
-        return f"Your appointment has been moved to {a['when']} with {a['provider']}."
-    a = outcome["cancelled"]
-    return f"Your appointment with {a['provider']} on {a['when']} has been cancelled."

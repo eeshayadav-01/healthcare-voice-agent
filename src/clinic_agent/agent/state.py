@@ -98,6 +98,10 @@ class SessionState:
     unresolved: PendingOperation | None = None
     in_flight: str | None = None
     handoff_requested_turn: int | None = None
+    # What the caller must hear before a handoff offer made in this turn,
+    # written by the app (see ToolExecutor._transfer).
+    caller_notes: list[str] = field(default_factory=list)
+    caller_notes_turn: int = 0
     emergency_detected: bool = False
     emergency_category: str | None = None
     transferred: bool = False
@@ -202,6 +206,19 @@ class SessionState:
         self.completed[self.pending.id] = result
         self.log("operation_completed", operation_id=self.pending.id, kind=self.pending.kind)
         self.pending = None
+
+    # ------------------------------------------- what the caller must hear
+
+    def note_for_caller(self, sentence: str) -> None:
+        """Keep a sentence, for this turn only, that a handoff offer must start with."""
+        if self.caller_notes_turn != self.turn:
+            self.caller_notes, self.caller_notes_turn = [], self.turn
+        if sentence not in self.caller_notes:
+            self.caller_notes.append(sentence)
+
+    @property
+    def notes_for_caller(self) -> list[str]:
+        return list(self.caller_notes) if self.caller_notes_turn == self.turn else []
 
     # ---------------------------------------------- failed commits (CP7)
 

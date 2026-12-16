@@ -144,6 +144,7 @@ streaming pipeline back (see §9).
 | Emergency stops scheduling | The deterministic detector answers with a fixed script and `flag_emergency()` voids the pending operation; **since CP4, new proposals are refused too** (`EMERGENCY_ACTIVE`). **Since CP7** an emergency the model recognises (`report_emergency`) does the same, and the app speaks the fixed script | `test_emergency_blocks_pending_mutation`, `test_no_new_proposals_after_an_emergency`, `test_model_reported_emergency_speaks_the_fixed_script_and_locks_booking` |
 | Routine mentions don't escalate (CP7) | "stroke", "poison" and "emergency" count only outside historical, benign or administrative phrases | `test_historical_and_administrative_mentions_do_not_escalate`, `test_genuine_emergencies_still_escalate` |
 | A handoff needs the caller's consent (CP7) | `transfer_to_staff` records at once only if the caller's own words asked for a person (this turn or the last); otherwise the app asks, and it is recorded after a strict yes via `confirm_operation` | `test_without_a_request_the_tool_only_offers`, `test_an_offer_without_a_yes_records_nothing`, `test_a_request_covers_the_next_turn_but_not_later` |
+| A handoff offer says why (CP7 follow-up) | The offer is app-written and ends the turn, so it starts with app-written sentences for what happened earlier in the same turn: failed verification, an emergency refusal (911/988), an outage, a change not made or of unknown outcome, a completed change, an unanswered question | `test_live_call_3_the_caller_hears_why_before_the_offer`, `test_offer_after_a_failed_commit_says_what_happened`, `test_the_reason_is_only_for_the_turn_it_happened_in` |
 | The call never ends on a question (CP7) | A reply that ends the call and contains "?" is replaced by the fixed closing (plus any change completed that turn) | `test_the_call_never_ends_on_a_question`, `test_a_degraded_turn_after_a_recorded_handoff_does_not_ask_a_question` |
 | Bounded retries | Two failed verifications produce `MAX_ATTEMPTS_EXCEEDED`; two LLM failures in a row produce a recorded handoff; repeated backend failures tell the model to stop retrying (CP4); **since CP7** a failed commit is retried once by the executor, never by the model | `test_two_failed_verifications_lock_verification`, engine handoff tests, `test_repeated_backend_failures_tell_the_model_to_stop_retrying`, `test_the_automatic_retry_is_bounded_and_says_nothing_changed` |
 | A retry the caller asks for is checked (CP7) | Re-proposing after an unknown outcome first looks the operation up; otherwise availability is rechecked, a fresh read-back and yes are needed, and the original idempotency key is reused | `test_caller_retry_after_an_unknown_outcome_finds_it_already_done`, `test_caller_retry_after_an_unknown_outcome_that_did_not_commit`, `test_caller_retry_rechecks_availability` |
@@ -170,7 +171,7 @@ disabled in turn, and the suite failed as expected:
   a backstop: `begin_turn` already cancels a proposal that wasn't heard
   before the caller spoke again, so there is nothing left to mark.
 
-**The same check for CP7** (310 tests; each change applied alone, then reverted):
+**The same check for CP7** (310 tests, then 322 with the follow-up; each change applied alone, then reverted):
 - routine phrases not removed before matching: 9 failures
 - "emergency" matching anywhere again: 4
 - `report_emergency` not locking: 4
@@ -188,6 +189,15 @@ disabled in turn, and the suite failed as expected:
 - deadline mid-commit labelled "Not executed" again: 1
 - unresolved operation kept across an identity change: 1
 - operation lookup not scoped to the patient: 1
+- follow-up, handoff offer without its reason: 10
+- reasons kept across turns: 1
+- the same reason repeated: 1
+- failed verification not noted: 3
+- crisis given the 911 sentence: 1
+- failed commit described only as an outage: 2
+- unknown outcome described as "not made": 1
+- completed change not noted: 1
+- unanswered question not noted: 1
 
 ### Who decides "the caller said yes"? (reworked in CP6)
 The code review of PR #1 found the V1 version too loose: any reply sent
@@ -262,6 +272,17 @@ will end this call. Would you like me to do that?", and it is recorded only
 after a strict yes. The model's `reason` field grants nothing. The handoff
 the engine records itself after two LLM failures needs no consent (the
 assistant can't continue). A reply that ends the call is never a question.
+
+The offer itself is app text and ends the turn, so whatever the model would
+have said before it is dropped. The live check found the cost: after a
+second failed verification the caller heard only the offer, never that
+verification had failed. The executor now notes, from each tool result of
+the turn, a fixed sentence the caller must hear (failed verification; the
+911 or 988 advice after an emergency refusal; an outage; a change that was
+not made, or whose outcome is unknown; a change that did complete; a
+question the knowledge file can't answer). The offer starts with those
+sentences. They are kept for one turn only: in a later turn the model has
+already said it.
 
 **Outages.** V1 told the model "you may retry once", and the outage note
 said "only if the caller asks". The model read "once" as a limit for the
@@ -419,6 +440,19 @@ Smaller prompt changes from reading transcripts: when the caller means a
 doctor they already see, search with the full name from `get_appointments`
 (avoids a needless Patel/Patil question when rescheduling); before a staff
 handoff, ask once what the call is about so staff have context.
+
+### CP7: found by the live check (regression tested)
+
+1. **A handoff offer didn't say why.** Two wrong dates of birth; in the
+   same turn as the second failure the model called `transfer_to_staff`.
+   A proposal ends the turn with the app's read-back, so the caller heard
+   "I can pass your request to our front desk staff... Would you like me
+   to do that?" and nothing about verification. New in CP7: before it the
+   model recorded the handoff and its own closing explained. *Fix:* the
+   offer starts with app-written sentences for what happened earlier in
+   that turn (above). Same risk, same fix, for an outage, an emergency
+   refusal, a commit that failed or whose outcome is unknown, and a
+   completed change.
 
 ---
 

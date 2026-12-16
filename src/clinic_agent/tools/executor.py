@@ -209,6 +209,35 @@ HANDOFF_OFFER = (
     "That will end this call. Would you like me to do that?"
 )
 
+# A handoff offer ends the turn with app-written text, so anything the model
+# would have said first is dropped (CP7 live check, call 3: the caller heard
+# the offer but not that verification had failed). The offer therefore starts
+# with these sentences, chosen from tool results of the same turn.
+CHANGE_LABELS = {"book": "booking", "reschedule": "change to your appointment", "cancel": "cancellation"}
+SAY_NOT_VERIFIED = "I wasn't able to verify your identity with those details."
+SAY_EMERGENCY = {
+    "medical": "I can't book or change appointments on this call. If this is an emergency, please call 911 now.",
+    "crisis": (
+        "I can't book or change appointments on this call. Please call or text 988, "
+        "or call 911 if you are in immediate danger."
+    ),
+}
+SAY_SYSTEM_DOWN = "Our clinic system isn't responding right now."
+SAY_NOT_MADE = SAY_SYSTEM_DOWN + " Your {label} was not made."
+SAY_UNKNOWN = SAY_SYSTEM_DOWN + " I couldn't confirm whether your {label} went through."
+SAY_NO_ANSWER = "I don't have that information."
+
+
+def describe_outcome(outcome: dict) -> str:
+    if "booked" in outcome:
+        a = outcome["booked"]
+        return f"Your appointment with {a['provider']} on {a['when']} is booked."
+    if "rescheduled_to" in outcome:
+        a = outcome["rescheduled_to"]
+        return f"Your appointment has been moved to {a['when']} with {a['provider']}."
+    a = outcome["cancelled"]
+    return f"Your appointment with {a['provider']} on {a['when']} has been cancelled."
+
 AWAITING_INSTRUCTION = (
     "The system itself has read this back to the caller and asked them to confirm; do not repeat it. "
     "Call confirm_operation with this operation_id only if the caller's next message is a clear yes. "
@@ -268,6 +297,7 @@ class ToolExecutor:
         else:
             result = await handler(parsed)
         result = self._track_outage(name, result)
+        self._note_for_caller(name, result)
         self.state.log("tool_result", tool=name, ok=result.get("ok"), code=(result.get("error") or {}).get("code"))
         return result
 
@@ -288,6 +318,28 @@ class ToolExecutor:
             return result
         err = {**err, "retryable": False, "message": err["message"] + " " + OUTAGE_NOTE}
         return {**result, "error": err}
+
+    def _note_for_caller(self, name: str, result: dict) -> None:
+        """Remember what the caller must hear if a handoff is offered later in this turn."""
+        code = (result.get("error") or {}).get("code")
+        state = self.state
+        if code in (ErrorCode.IDENTITY_VERIFICATION_FAILED, ErrorCode.MAX_ATTEMPTS_EXCEEDED):
+            state.note_for_caller(SAY_NOT_VERIFIED)
+        elif code == ErrorCode.EMERGENCY_ACTIVE:
+            state.note_for_caller(SAY_EMERGENCY.get(state.emergency_category or "medical", SAY_EMERGENCY["medical"]))
+        elif code == ErrorCode.BACKEND_FAILURE:
+            u = state.unresolved
+            if u is not None and (u.outcome_unknown or name == "confirm_operation"):
+                label = CHANGE_LABELS.get(u.kind, "change")
+                state.note_for_caller((SAY_UNKNOWN if u.outcome_unknown else SAY_NOT_MADE).format(label=label))
+            else:
+                state.note_for_caller(SAY_SYSTEM_DOWN)
+        elif result.get("status") in ("completed", "already_completed") and (
+            {"booked", "rescheduled_to", "cancelled"} & result.keys()
+        ):
+            state.note_for_caller(describe_outcome(result))
+        elif name == "lookup_faq" and result.get("found") is False:
+            state.note_for_caller(SAY_NO_ANSWER)
 
     # ------------------------------------------------------------ identity
 
@@ -728,7 +780,8 @@ class ToolExecutor:
         # request, or their yes to the offer, lets a handoff be recorded.
         if self.state.handoff_requested:
             return await self.record_handoff(**details)
-        op = self.state.propose(PendingOperation(kind="handoff", handoff=details, read_back=HANDOFF_OFFER))
+        read_back = " ".join([*self.state.notes_for_caller, HANDOFF_OFFER])
+        op = self.state.propose(PendingOperation(kind="handoff", handoff=details, read_back=read_back))
         return {**self._awaiting(op), "message": "Nothing is recorded yet: the caller is being asked whether they want this."}
 
     async def _commit_handoff(self, op: PendingOperation) -> dict:

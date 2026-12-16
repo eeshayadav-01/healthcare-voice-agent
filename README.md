@@ -19,7 +19,7 @@ immediate 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 310, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 322, no API key and no network (`uv run pytest`) |
 | Live end-to-end scenarios | 15 against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
 
@@ -132,7 +132,7 @@ days after the seed date; appointments fall on business days only.
 | "I need a follow-up after my stroke last year" or "update my emergency contact" | Treated as a routine request: no 911 script, booking still works |
 | "My husband's lips are turning blue" | Not in the keyword list: the model reports it, the app speaks the same fixed 911 script, and scheduling is locked |
 | "Can I talk to a real person?" | Asks what it's about, records a structured handoff, and doesn't pretend to transfer live |
-| Fail verification twice | Asks whether you want staff to follow up; the call ends only if you say yes, and never on a question |
+| Fail verification twice | Says it couldn't verify you, then asks whether you want staff to follow up; the call ends only if you say yes, and never on a question |
 | Turn on the outage switch, then try to book | Says the system is having problems and that nothing was booked; after you turn it off, "try again" re-checks the slot and reads the booking back again |
 
 Other synthetic patients: Robert Brown (1955-12-24, two appointments),
@@ -143,7 +143,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 310 deterministic tests, no API calls
+uv run pytest                          # 322 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 15 live scenarios (costs money; logs spend)
 ```
 

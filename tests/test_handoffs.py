@@ -12,9 +12,12 @@ import pytest
 from clinic_agent.agent import guardrails
 from clinic_agent.agent.engine import AFTER_TRANSFER
 
-from .conftest import confirm
+from clinic_agent.tools.executor import HANDOFF_OFFER
+
+from .conftest import FaultyTransport, confirm, make_executor, verify
 from .test_engine import make_engine
 from .test_executor import code, propose_booking
+from .test_outages import asgi
 
 pytestmark = pytest.mark.anyio
 
@@ -137,6 +140,99 @@ async def test_handoff_still_possible_after_an_emergency_or_a_lockout(executor, 
     assert (await confirm(executor, offer["operation_id"]))["status"] == "handoff_recorded"
 
 
+# ------------------------------------- the offer says why (CP7 live check)
+# Call 3: after the second failed verification the model offered staff in the
+# same turn. A proposal ends the turn with the app's read-back, so the caller
+# heard the offer but was never told their details couldn't be verified.
+
+BAD_ID = {"full_name": "Maria Garcia", "date_of_birth": "1985-03-15"}
+
+
+async def offer(ex) -> str:
+    res = await ex.execute("transfer_to_staff", TRANSFER)
+    assert res["status"] == "awaiting_confirmation"
+    return res["read_back"]
+
+
+async def test_offer_after_a_failed_verification_says_so(executor):
+    await verify(executor, BAD_ID)
+    await verify(executor, BAD_ID)
+    read_back = await offer(executor)
+    assert read_back == "I wasn't able to verify your identity with those details. " + HANDOFF_OFFER
+
+
+async def test_the_reason_is_only_for_the_turn_it_happened_in(executor):
+    await verify(executor, BAD_ID)
+    await verify(executor, BAD_ID)
+    executor.state.begin_turn(affirmed=False)  # the model explained it then; this is a later turn
+    assert await offer(executor) == HANDOFF_OFFER
+
+
+async def test_a_plain_offer_has_no_reason(executor):
+    assert await offer(executor) == HANDOFF_OFFER
+
+
+async def test_offer_after_an_emergency_refusal_repeats_the_safety_advice(executor, service):
+    await propose_booking(executor, service)
+    executor.state.begin_turn(affirmed=False)
+    executor.state.flag_emergency("medical")
+    refused = await executor.execute("book_appointment", {"slot_id": 1, "visit_type": "follow_up"})
+    assert code(refused) == "EMERGENCY_ACTIVE"
+    read_back = await offer(executor)
+    assert "call 911" in read_back and "can't book or change appointments" in read_back
+
+
+async def test_offer_after_a_crisis_refusal_names_988(executor, service):
+    await propose_booking(executor, service)
+    executor.state.begin_turn(affirmed=False)
+    executor.state.flag_emergency("crisis")
+    await executor.execute("book_appointment", {"slot_id": 1, "visit_type": "follow_up"})
+    assert "988" in await offer(executor)
+
+
+@pytest.mark.parametrize(
+    "mode, says, never",
+    [
+        ("before", "Your booking was not made", "couldn't confirm"),
+        ("after", "couldn't confirm whether your booking went through", "was not made"),
+    ],
+)
+async def test_offer_after_a_failed_commit_says_what_happened(app, faq, clock, service, mode, says, never):
+    ex = make_executor(app, faq, clock, FaultyTransport(asgi(app), "/appointments", mode, times=2))
+    op = await propose_booking(ex, service)
+    assert code(await confirm(ex, op["operation_id"])) == "BACKEND_FAILURE"
+    read_back = await offer(ex)
+    assert says in read_back and never not in read_back and read_back.endswith(HANDOFF_OFFER)
+
+
+async def test_offer_after_a_read_failure_says_the_system_is_down(app, faq, clock):
+    ex = make_executor(app, faq, clock, FaultyTransport(asgi(app), "/patients", "before", times=2))
+    assert code(await verify(ex, BAD_ID)) == "BACKEND_FAILURE"  # an outage, not a failed verification
+    assert (await offer(ex)).startswith("Our clinic system isn't responding right now.")
+
+
+async def test_offer_after_a_completed_change_keeps_the_confirmation(executor, service):
+    op = await propose_booking(executor, service)
+    assert (await confirm(executor, op["operation_id"]))["status"] == "completed"
+    read_back = await offer(executor)
+    assert "is booked." in read_back and read_back.endswith(HANDOFF_OFFER)
+
+
+async def test_offer_after_an_unanswered_question_says_so(executor):
+    res = await executor.execute("lookup_faq", {"question": "Do you offer acupuncture?"})
+    assert res["found"] is False
+    assert await offer(executor) == "I don't have that information. " + HANDOFF_OFFER
+
+
+async def test_reasons_are_not_repeated(executor):
+    executor.state.failures["verify_identity"] = 2
+    executor.state.begin_turn(affirmed=False)
+    assert code(await executor.execute("verify_patient", BAD_ID)) == "MAX_ATTEMPTS_EXCEEDED"
+    assert code(await executor.execute("verify_patient", BAD_ID)) == "MAX_ATTEMPTS_EXCEEDED"
+    read_back = await offer(executor)
+    assert read_back.count("verify your identity") == 1
+
+
 # --------------------------------------------------------------- engine
 
 
@@ -150,6 +246,17 @@ async def test_offer_is_spoken_by_the_app_and_does_not_end_the_call(app, faq, cl
     provider.script += [[("confirm_operation", {"operation_id": op})], "I've passed your request to the front desk. Goodbye."]
     res = await engine.handle("yes please")
     assert res.ended and handoffs(conn) == 1
+
+
+async def test_live_call_3_the_caller_hears_why_before_the_offer(app, faq, clock, conn):
+    engine, provider = make_engine(app, faq, clock, [[("verify_patient", BAD_ID)]])
+    engine.state.failures["verify_identity"] = 1  # the first wrong date of birth was earlier in the call
+    res = await engine.handle("Maria Garcia, March 15 1985")
+    engine.mark_delivered(op := res.awaiting_confirmation)
+    provider.script += [[("confirm_operation", {"operation_id": op})], [("transfer_to_staff", TRANSFER)]]
+    res = await engine.handle("yes")
+    assert res.reply == "I wasn't able to verify your identity with those details. " + HANDOFF_OFFER
+    assert res.awaiting_confirmation and not res.ended and handoffs(conn) == 0
 
 
 async def test_a_declined_offer_keeps_the_call_going(app, faq, clock, conn):
