@@ -16,6 +16,7 @@ import sqlite3
 from datetime import date, time, timedelta
 
 from clinic_agent.backend.db import connect, drop_all, init_schema, transaction
+from clinic_agent.clinic_calendar import closure_on
 from clinic_agent.clock import CLINIC_TZ, SystemClock, clinic_today, local_to_utc, to_iso_utc
 from clinic_agent.config import load_settings
 
@@ -75,10 +76,11 @@ SCENARIO_APPOINTMENTS = [
 
 
 def business_days(start: date, count: int) -> list[date]:
+    """Weekdays the clinic is open, skipping holiday closures (CP8)."""
     days: list[date] = []
     day = start
     while len(days) < count:
-        if day.weekday() < 5:
+        if day.weekday() < 5 and not closure_on(day):
             days.append(day)
         day += timedelta(days=1)
     return days

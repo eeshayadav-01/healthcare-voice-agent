@@ -32,18 +32,10 @@ def test_verify_does_not_fuzzy_match_names(service):
     assert code_of(service.verify_patient, "Mario Garcia", date(1985, 3, 14)) == ErrorCode.PATIENT_NOT_FOUND
 
 
-def test_register_then_verify_and_reject_duplicate(service):
-    new = service.register_patient("Test", "Person", date(1999, 9, 9), "555-0199")
+def test_register_then_verify(service):
+    # Duplicates and replays are covered in test_registration.py (CP8).
+    new = service.register_patient("Test", "Person", date(1999, 9, 9), "555-0199", idempotency_key="reg-test-1")
     assert service.verify_patient("Test Person", date(1999, 9, 9))["patient_id"] == new["patient_id"]
-    assert code_of(service.register_patient, "test", "PERSON", date(1999, 9, 9), "555-0199") == ErrorCode.PATIENT_ALREADY_EXISTS
-
-
-@pytest.mark.parametrize(("first", "last"), [("Mary-Ann", "Smith"), ("Mary", "Ann Smith"), ("Mary Ann", "Smith.")])
-def test_register_rejects_a_name_that_verifies_as_an_existing_patient(service, first, last):
-    # Verification compares normalised full names, so registration must too.
-    service.register_patient("Mary Ann", "Smith", date(1980, 1, 1), "555-0150")
-    code = code_of(service.register_patient, first, last, date(1980, 1, 1), "555-0151")
-    assert code == ErrorCode.PATIENT_ALREADY_EXISTS
 
 
 def test_verify_refuses_when_several_records_match_name_and_dob(service, conn):
@@ -221,12 +213,3 @@ def test_record_handoff(service, conn):
     result = service.record_handoff(session_id="sess_x", reason="caller_requested", summary={"k": "v"})
     row = conn.execute("SELECT * FROM handoffs WHERE id = ?", (result["handoff_id"],)).fetchone()
     assert row["reason"] == "caller_requested"
-
-
-def test_verify_flags_near_match_only_with_same_dob(service):
-    with pytest.raises(ClinicError) as exc:
-        service.verify_patient("Catherine Lee", date(1979, 8, 5))
-    assert exc.value.details == {"near_match": True}
-    with pytest.raises(ClinicError) as exc:
-        service.verify_patient("Catherine Lee", date(1979, 8, 6))
-    assert exc.value.details == {}

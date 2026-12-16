@@ -67,6 +67,18 @@ CREATE TABLE IF NOT EXISTS operations (
     created_at       TEXT NOT NULL
 );
 
+-- Likely duplicate records, for staff to review (CP8). Registration never
+-- merges records and never tells the caller about a match: it creates the
+-- record (or, for an exact match, uses the existing one) and leaves a row here.
+CREATE TABLE IF NOT EXISTS duplicate_reviews (
+    id                 INTEGER PRIMARY KEY,
+    patient_id         INTEGER NOT NULL REFERENCES patients(id),
+    candidate_ids_json TEXT NOT NULL,   -- existing records it may duplicate
+    reasons_json       TEXT NOT NULL,   -- {candidate id: [same_dob | near_dob | same_phone | phone_differs]}
+    phone_given        TEXT NOT NULL,
+    created_at         TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS handoffs (
     id            INTEGER PRIMARY KEY,
     session_id    TEXT NOT NULL,
@@ -76,7 +88,7 @@ CREATE TABLE IF NOT EXISTS handoffs (
 );
 """
 
-TABLES = ("handoffs", "operations", "appointments", "slots", "patients", "providers")
+TABLES = ("handoffs", "duplicate_reviews", "operations", "appointments", "slots", "patients", "providers")
 
 
 def connect(path: Path | str) -> sqlite3.Connection:

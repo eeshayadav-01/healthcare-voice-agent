@@ -16,11 +16,15 @@ Two decisions are too important to leave to the model:
   authorises the pending proposal whose read-back the caller just heard. It
   is computed from the transcript, never from LLM arguments, and only an
   utterance that is nothing but a yes counts.
+* Spelling (CP8). `spelled_letters` finds the names the caller spelled
+  letter by letter, so registration can require the caller's own spelling
+  rather than the model's word for it.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 # ------------------------------------------------------------- emergencies
@@ -171,3 +175,61 @@ def is_affirmation(text: str, action: str | None = None) -> bool:
     t = re.sub(r"[^\w\s']+", " ", text.lower())
     t = re.sub(r"\s+", " ", t).strip()
     return bool(_yes_pattern(action).match(t))
+
+
+# --------------------------------------------------------------- spelling
+
+
+def _letters_only(text: str) -> str:
+    """Lowercase ASCII letters and separators: accents dropped, apostrophes removed ("O'Brien" -> "obrien")."""
+    t = unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode()
+    return t.replace("'", "")
+
+
+def name_words(name: str) -> list[str]:
+    """The letters of each word of a name: "De La Cruz" -> ["de", "la", "cruz"]."""
+    return re.findall(r"[a-z]+", _letters_only(name))
+
+
+def spelled_letters(text: str) -> list[str]:
+    """Runs of letters the caller spelled out one by one, in order.
+
+    "E-L-I-S-A", "e l i s a" and "E. L. I. S. A." give "elisa", and "e double l e n"
+    gives "ellen". Consecutive spelled names with no word between them form one
+    run ("e-l-i-s-a-b-r-a-n-d-v-o-l-d", as in live call 7). A single letter on its own ("I",
+    "a") is not a run. Forms such as "B as in boy" are not understood.
+    """
+    tokens = re.findall(r"[a-z]+", _letters_only(text.replace("\u2019", "'")))
+    expanded: list[str] = []
+    i = 0
+    while i < len(tokens):
+        if tokens[i] == "double" and i + 1 < len(tokens) and len(tokens[i + 1]) == 1:
+            expanded += [tokens[i + 1]] * 2
+            i += 2
+            continue
+        expanded.append(tokens[i])
+        i += 1
+    runs, current = [], ""
+    for token in [*expanded, "."]:
+        if len(token) == 1 and token != ".":
+            current += token
+            continue
+        if len(current) >= 2:
+            runs.append(current)
+        current = ""
+    return runs
+
+
+def spelled_words(words: list[str], runs: list[str]) -> set[int]:
+    """Which of a name's words (indexes) the caller spelled.
+
+    A run counts only when it is exactly one or more consecutive words of the
+    name: "elisabrandvold" covers "elisa" and "brandvold", but "joanna" does not
+    cover "ann".
+    """
+    covered: set[int] = set()
+    for i in range(len(words)):
+        for j in range(i + 1, len(words) + 1):
+            if "".join(words[i:j]) in runs:
+                covered.update(range(i, j))
+    return covered

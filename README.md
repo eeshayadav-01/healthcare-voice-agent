@@ -19,7 +19,7 @@ immediate 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 322, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 388, no API key and no network (`uv run pytest`) |
 | Live end-to-end scenarios | 15 against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
 
@@ -66,6 +66,13 @@ How a booking goes through:
    that whole turn is a plain yes ("yes, but make it 3 PM" or "sure, let me
    grab a pen" is not). Anything else cancels it and the model is told why.
    Only then can `confirm_operation` commit, once, with an idempotency key.
+
+A new patient registers the same way, with one more check: the caller must
+spell their first and last name letter by letter (code reads the letters
+from the caller's own words, not from the model), and the read-back spells
+them. A likely duplicate record is created and flagged for staff, never
+merged, and the caller hears the same thing either way, so registration
+can't be used to find out who is a patient.
 
 More detail, including why each rule lives in code rather than in the
 prompt: [ENGINEERING_NOTES.md §1, §4, §5](ENGINEERING_NOTES.md).
@@ -121,6 +128,8 @@ days after the seed date; appointments fall on business days only.
 | Say | What it shows |
 |---|---|
 | "What are your hours, and do you take Aetna?" | Answers only from the FAQ file |
+| "Are you open on Christmas?" | Lists the holiday closures and the next closure dates, from the same calendar slot search uses; no Christmas Day slots are offered |
+| "I'm a new patient" | Asks you to spell your first and last name, reads the spelling back, and registers you only after your yes |
 | "I'd like a follow-up with Dr. Patel next week." | Asks Dr. Priya Patel or Dr. Rajiv Patil? Never guesses |
 | "This is Maria Garcia. I want to cancel my appointment." | Two Maria Garcias exist; it needs the DOB. Born **July 22, 1990**: sick visit with Dr. Okafor, day +3, 9 AM. Born **March 14, 1985**: follow-up with Dr. Patel, day +2, 10 AM |
 | "Catherine Lee, August 5th 1979. Do I have any appointments?" | The record is **Katherine** Lee: verification fails, it asks for spelling, then verifies. No appointments |
@@ -143,7 +152,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 322 deterministic tests, no API calls
+uv run pytest                          # 388 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 15 live scenarios (costs money; logs spend)
 ```
 
@@ -213,12 +222,13 @@ The full list is in [ENGINEERING_NOTES.md §9](ENGINEERING_NOTES.md). The main o
 ```
 src/clinic_agent/
   agent/       engine.py (turn loop), llm.py (Claude + test providers),
-               guardrails.py (emergency, explicit yes), prompt.py, state.py
+               guardrails.py (emergency, explicit yes, spelling), prompt.py, state.py
   tools/       executor.py (session-aware tool layer), client.py (HTTP), faq.py
   backend/     FastAPI + SQLite mock practice system, deterministic seed
   web/         session API + static browser voice UI
+  clinic_calendar.py   holiday closures: the one list for seed, search, booking and FAQ
   cli.py, config.py, clock.py, observability.py
-data/clinic_faq.yaml   the only source for FAQ answers
+data/clinic_faq.yaml   the only source for FAQ answers (holiday list filled in from clinic_calendar.py)
 evals/                 live end-to-end harness and results
 tests/                 deterministic tests
 ```

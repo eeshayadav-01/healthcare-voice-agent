@@ -148,6 +148,7 @@ class ConversationEngine:
             self._cancel_note = reason  # tell the model on the next real turn
             return TurnResult(EMPTY_INPUT, mode, 0)
         note = CANCEL_NOTES.get(reason or "")
+        self.state.note_spelling(guardrails.spelled_letters(text))
         if guardrails.is_handoff_request(text):
             self.state.note_handoff_request()
 

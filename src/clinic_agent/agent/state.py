@@ -31,6 +31,10 @@ state decides what is currently permitted:
     words; a handoff may then be recorded without asking first, in that turn
     or the next. Otherwise a handoff is a proposal the caller must accept.
   * failures: per-step counters that drive "offer a human after 2 failures".
+  * spelled (CP8): letter runs the caller spelled out in this call, taken
+    from their words by the engine. Registration needs both names among
+    them. Kept in memory only, never logged.
+  * registrations (CP8): registrations completed in this call (at most one).
 """
 
 from __future__ import annotations
@@ -102,6 +106,8 @@ class SessionState:
     # written by the app (see ToolExecutor._transfer).
     caller_notes: list[str] = field(default_factory=list)
     caller_notes_turn: int = 0
+    spelled: list[str] = field(default_factory=list)
+    registrations: int = 0
     emergency_detected: bool = False
     emergency_category: str | None = None
     transferred: bool = False
@@ -258,6 +264,12 @@ class SessionState:
     def handoff_requested(self) -> bool:
         """A request counts in its own turn and the next (one clarifying question)."""
         return self.handoff_requested_turn is not None and self.turn - self.handoff_requested_turn <= 1
+
+    # ------------------------------------------------------ spelling (CP8)
+
+    def note_spelling(self, runs: list[str]) -> None:
+        """Letters the caller spelled in this turn (from their words, never the model). Not logged."""
+        self.spelled.extend(r for r in runs if r not in self.spelled)
 
     # --------------------------------------------------- recovery and safety
 

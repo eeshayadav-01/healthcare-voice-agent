@@ -141,9 +141,11 @@ class ClinicClient:
         return await self._request("GET", f"/operations/{idempotency_key}", params={"patient_id": patient_id})
 
     # Mutations (all carry an idempotency key)
-    async def register_patient(self, first_name: str, last_name: str, dob: date, phone: str) -> BackendResult:
+    async def register_patient(
+        self, first_name: str, last_name: str, dob: date, phone: str, *, idempotency_key: str
+    ) -> BackendResult:
         body = {"first_name": first_name, "last_name": last_name, "dob": dob.isoformat(), "phone": phone}
-        return await self._request("POST", "/patients", json=body)
+        return await self._request("POST", "/patients", json=body, headers={"Idempotency-Key": idempotency_key})
 
     async def book(self, *, patient_id: int, slot_id: int, visit_type: str, idempotency_key: str) -> BackendResult:
         return await self._request(

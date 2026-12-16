@@ -20,12 +20,13 @@ from difflib import SequenceMatcher
 
 from clinic_agent.backend.db import transaction
 from clinic_agent.backend.models import ClinicError, ErrorCode, PartOfDay, VisitType
+from clinic_agent.clinic_calendar import closure_on, closures_between, spoken_day
 from clinic_agent.clock import CLINIC_TZ, Clock, from_iso, local_to_utc, spoken_datetime, to_iso_utc
 
 MAX_SEARCH_DAYS = 31
 PROVIDER_SIMILARITY = 0.75  # last names at least this similar are "confusable"
 PROVIDER_FUZZY_MIN = 0.6
-NAME_NEAR_MATCH = 0.75  # patient-name similarity that triggers a spell-it-out request
+NAME_NEAR_MATCH = 0.75  # patient-name similarity that, with a matching DOB or phone, flags a likely duplicate
 
 _TITLES = {"dr", "doctor", "mr", "mrs", "ms", "miss"}
 
@@ -44,6 +45,37 @@ def _similar(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b).ratio()
 
 
+def _digits(phone: str) -> str:
+    digits = re.sub(r"\D", "", phone)
+    return digits[1:] if len(digits) == 11 and digits.startswith("1") else digits
+
+
+def _near_dob(a: date, b: date) -> bool:
+    """One part of the date differs (a misheard day, month or year), or day and month are swapped."""
+    differing = (a.year != b.year) + (a.month != b.month) + (a.day != b.day)
+    swapped = a.year == b.year and a.month == b.day and a.day == b.month
+    return differing == 1 or (differing == 2 and swapped)
+
+
+def _duplicate_reasons(row, wanted: str, dob: date, phone: str) -> list[str]:
+    """Why an existing record may be the same person as this registration ([] if it isn't)."""
+    if _similar(_full_name(row), wanted) < NAME_NEAR_MATCH:
+        return []
+    existing = date.fromisoformat(row["dob"])
+    reasons = []
+    if existing == dob:
+        reasons.append("same_dob")
+    elif _near_dob(existing, dob):
+        reasons.append("near_dob")
+    if _digits(row["phone"]) == _digits(phone):
+        reasons.append("same_phone")
+    return reasons
+
+
+def _local(start_utc: str) -> datetime:
+    return from_iso(start_utc).astimezone(CLINIC_TZ)
+
+
 class ClinicService:
     def __init__(self, conn: sqlite3.Connection, clock: Clock) -> None:
         self.conn = conn
@@ -58,7 +90,8 @@ class ClinicService:
         logging/debugging; the conversational layer collapses both into one
         caller-facing failure so callers cannot probe who is a patient.
         If several records share the name and DOB (duplicates that bypassed
-        registration), refuse rather than pick one.
+        registration), refuse rather than pick one. Since CP8 there is no
+        "near match" detail: it told callers a similar patient existed.
         """
         wanted = normalize_name(full_name)
         everyone = list(self.conn.execute("SELECT id, first_name, last_name, dob FROM patients"))
@@ -68,33 +101,52 @@ class ClinicService:
             raise ClinicError(ErrorCode.AMBIGUOUS_IDENTITY, "Several patient records match this name and date of birth.")
         if match:
             return {"patient_id": match[0]["id"], "first_name": match[0]["first_name"]}
-        # Never verify on a fuzzy match. But if a similar-sounding name has
-        # this exact DOB, the name was probably mis-transcribed ("Catherine
-        # Lee" vs "Katherine Lee"): flag it so the agent asks for a spelling.
-        near = any(
-            r["dob"] == dob.isoformat() and _similar(_full_name(r), wanted) >= NAME_NEAR_MATCH
-            for r in everyone
-        )
-        details = {"near_match": True} if near else None
         if not rows:
-            raise ClinicError(ErrorCode.PATIENT_NOT_FOUND, "No patient with that name.", details=details)
-        raise ClinicError(ErrorCode.IDENTITY_VERIFICATION_FAILED, "Name and date of birth do not match.", details=details)
+            raise ClinicError(ErrorCode.PATIENT_NOT_FOUND, "No patient with that name.")
+        raise ClinicError(ErrorCode.IDENTITY_VERIFICATION_FAILED, "Name and date of birth do not match.")
 
-    def register_patient(self, first_name: str, last_name: str, dob: date, phone: str) -> dict:
-        # Same name rule as verification: a new record must never be one that
-        # would verify as an existing patient ("Mary-Ann Smith" = "Mary Ann Smith").
-        wanted = normalize_name(f"{first_name} {last_name}")
-        with transaction(self.conn):
-            same_dob = self.conn.execute(
-                "SELECT first_name, last_name FROM patients WHERE dob = ?", (dob.isoformat(),)
-            ).fetchall()
-            if any(_full_name(r) == wanted for r in same_dob):
-                raise ClinicError(ErrorCode.PATIENT_ALREADY_EXISTS, "A patient with this name and date of birth exists.")
+    def register_patient(self, first_name: str, last_name: str, dob: date, phone: str, *, idempotency_key: str) -> dict:
+        """Register a caller, never merging records and never saying whether one existed (CP8).
+
+        * Exact match (same normalised name, as verification uses, and same
+          DOB): the existing record. That is the same proof verification
+          accepts. A different phone number is left for staff to update.
+        * Likely duplicate (similar name, and the same or a near DOB or the
+          same phone): a new record, flagged in duplicate_reviews.
+        * Otherwise: a new record.
+        The result has the same shape in every case. Idempotent per key, so a
+        retry after a lost response returns the original result.
+        """
+        def op() -> dict:
+            wanted = normalize_name(f"{first_name} {last_name}")
+            everyone = list(self.conn.execute("SELECT id, first_name, last_name, dob, phone FROM patients"))
+            exact = [r for r in everyone if _full_name(r) == wanted and r["dob"] == dob.isoformat()]
+            if len(exact) > 1:
+                raise ClinicError(ErrorCode.AMBIGUOUS_IDENTITY, "Several patient records match this name and date of birth.")
+            if exact:
+                row = exact[0]
+                if _digits(row["phone"]) != _digits(phone):
+                    self._flag_for_review(row["id"], {row["id"]: ["phone_differs"]}, phone)
+                return {"patient_id": row["id"], "first_name": row["first_name"]}
+            reasons = {r["id"]: why for r in everyone if (why := _duplicate_reasons(r, wanted, dob, phone))}
             cur = self.conn.execute(
                 "INSERT INTO patients (first_name, last_name, dob, phone, created_at) VALUES (?,?,?,?,?)",
                 (first_name, last_name, dob.isoformat(), phone, self._now_iso()),
             )
-        return {"patient_id": cur.lastrowid, "first_name": first_name}
+            if reasons:
+                self._flag_for_review(cur.lastrowid, reasons, phone)
+            return {"patient_id": cur.lastrowid, "first_name": first_name}
+
+        request = {"first_name": first_name, "last_name": last_name, "dob": dob.isoformat(), "phone": phone}
+        return self._idempotent(idempotency_key, "register", None, request, op)
+
+    def _flag_for_review(self, patient_id: int, reasons: dict[int, list[str]], phone: str) -> None:
+        candidates = sorted(c for c in reasons if c != patient_id)
+        self.conn.execute(
+            "INSERT INTO duplicate_reviews (patient_id, candidate_ids_json, reasons_json, phone_given, created_at)"
+            " VALUES (?,?,?,?,?)",
+            (patient_id, json.dumps(candidates), json.dumps({str(k): v for k, v in reasons.items()}), phone, self._now_iso()),
+        )
 
     # ----------------------------------------------------------------- providers
 
@@ -175,9 +227,17 @@ class ClinicService:
         sql += " ORDER BY s.start_utc, s.provider_id"
 
         slots = [self._slot_dict(r) for r in self.conn.execute(sql, params)]
+        # Closures come from the clinic calendar, not from the slot table, so a
+        # slot left on a holiday (old seed, manual edit) is never offered.
+        slots = [s for s in slots if not closure_on(_local(s["start_utc"]).date())]
         if part_of_day != "any":
-            slots = [s for s in slots if (from_iso(s["start_utc"]).astimezone(CLINIC_TZ).hour < 12) == (part_of_day == "morning")]
-        return {"slots": slots[:limit], "total_available": len(slots)}
+            slots = [s for s in slots if (_local(s["start_utc"]).hour < 12) == (part_of_day == "morning")]
+        first_day = max(start_date, window_start.astimezone(CLINIC_TZ).date())
+        closed = [
+            {"date": d.isoformat(), "spoken": spoken_day(d), "name": name}
+            for d, name in closures_between(first_day, end_date)
+        ]
+        return {"slots": slots[:limit], "total_available": len(slots), "closed_days": closed}
 
     def get_slot(self, slot_id: int) -> dict:
         row = self.conn.execute(
@@ -188,6 +248,8 @@ class ClinicService:
             raise ClinicError(ErrorCode.SLOT_UNAVAILABLE, "No such slot.")
         slot = self._slot_dict(row)
         slot["availability"] = self._slot_availability(row)
+        if slot["availability"] == "closed":
+            slot["closure"] = closure_on(_local(row["start_utc"]).date())
         return slot
 
     # -------------------------------------------------------------- appointments
@@ -278,13 +340,14 @@ class ClinicService:
         " JOIN slots s ON s.id = a.slot_id JOIN providers p ON p.id = s.provider_id"
     )
 
-    def _idempotent(self, key: str, kind: str, patient_id: int, request: dict, op: Callable[[], dict]) -> dict:
+    def _idempotent(self, key: str, kind: str, patient_id: int | None, request: dict, op: Callable[[], dict]) -> dict:
         """Run `op` at most once per idempotency key, inside one write transaction.
 
         Same key + same request  -> stored original result, replayed=True.
         Same key + different request -> IDEMPOTENCY_CONFLICT (client bug).
         Only successful results are stored; a failed op rolls back entirely
-        and may be retried with the same key.
+        and may be retried with the same key. A registration has no patient
+        yet (patient_id None): its row records the patient it resolved to.
         """
         payload = json.dumps({"kind": kind, "patient_id": patient_id, **request}, sort_keys=True)
         request_hash = hashlib.sha256(payload.encode()).hexdigest()
@@ -300,7 +363,8 @@ class ClinicService:
             self.conn.execute(
                 "INSERT INTO operations (idempotency_key, kind, patient_id, request_hash, result_json, created_at)"
                 " VALUES (?,?,?,?,?,?)",
-                (key, kind, patient_id, request_hash, json.dumps(result, sort_keys=True), self._now_iso()),
+                (key, kind, patient_id if patient_id is not None else result["patient_id"], request_hash,
+                 json.dumps(result, sort_keys=True), self._now_iso()),
             )
         return {**result, "replayed": False}
 
@@ -319,6 +383,8 @@ class ClinicService:
         return cur.lastrowid
 
     def _slot_availability(self, row: sqlite3.Row) -> str:
+        if closure_on(_local(row["start_utc"]).date()):
+            return "closed"
         if row["is_blocked"] or from_iso(row["start_utc"]) <= self.clock.now():
             return "unavailable"
         booked = self.conn.execute(
@@ -331,6 +397,11 @@ class ClinicService:
         if row is None:
             raise ClinicError(ErrorCode.SLOT_UNAVAILABLE, "No such slot.")
         availability = self._slot_availability(row)
+        if availability == "closed":
+            day = _local(row["start_utc"]).date()
+            raise ClinicError(
+                ErrorCode.SLOT_UNAVAILABLE, f"The clinic is closed on {spoken_day(day)} for {closure_on(day)}."
+            )
         if availability == "taken":
             raise ClinicError(ErrorCode.SLOT_ALREADY_TAKEN, "That time was just taken.")
         if availability == "unavailable":

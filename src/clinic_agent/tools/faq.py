@@ -14,6 +14,17 @@ from pathlib import Path
 
 import yaml
 
+from clinic_agent.clinic_calendar import holiday_list, holiday_policy
+
+# Facts the knowledge file takes from the clinic calendar instead of repeating them.
+PLACEHOLDERS = {"{holiday_list}": holiday_list, "{holiday_policy}": holiday_policy}
+
+
+def _fill(answer: str) -> str:
+    for placeholder, value in PLACEHOLDERS.items():
+        answer = answer.replace(placeholder, value())
+    return answer
+
 
 def _stem(word: str) -> str:
     for suffix in ("ing", "ed", "es", "s"):
@@ -43,7 +54,7 @@ class FaqKnowledgeBase:
         raw = yaml.safe_load(path.read_text())
         return cls(
             [
-                FaqEntry(e["id"], e["question"], " ".join(e["answer"].split()), tuple(e["keywords"]))
+                FaqEntry(e["id"], e["question"], _fill(" ".join(e["answer"].split())), tuple(e["keywords"]))
                 for e in raw["entries"]
             ]
         )

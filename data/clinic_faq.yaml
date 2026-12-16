@@ -9,12 +9,22 @@
 clinic_name: Sunrise Family Clinic
 
 entries:
+  # The holiday list comes from clinic_agent/clinic_calendar.py, the same
+  # source slot search and booking use, so the FAQ can't disagree with them.
+  # The agent also adds the next closure dates from the clinic calendar.
+  # Listed before "hours" so a tie ("open on Christmas?") goes to this entry.
+  - id: holidays
+    question: Are you open on holidays?
+    keywords: [holiday, holidays, christmas, thanksgiving, new year, years, memorial, labor, independence, july, open, closed]
+    answer: >-
+      {holiday_policy}
+
   - id: hours
     question: What are your hours?
-    keywords: [hours, open, opening, close, closing, closed, weekend, saturday, sunday, holiday]
+    keywords: [hours, open, opening, close, closing, closed, weekend, saturday, sunday]
     answer: >-
       We're open Monday through Friday, 8 AM to 5 PM, and closed for lunch from noon to 1 PM.
-      We're closed on weekends and major holidays.
+      We're closed on weekends and on {holiday_list}.
 
   - id: address
     question: Where are you located?

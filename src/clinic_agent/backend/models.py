@@ -14,7 +14,6 @@ PartOfDay = Literal["morning", "afternoon", "any"]
 
 class ErrorCode(StrEnum):
     PATIENT_NOT_FOUND = "PATIENT_NOT_FOUND"
-    PATIENT_ALREADY_EXISTS = "PATIENT_ALREADY_EXISTS"
     IDENTITY_VERIFICATION_FAILED = "IDENTITY_VERIFICATION_FAILED"
     AMBIGUOUS_IDENTITY = "AMBIGUOUS_IDENTITY"  # several records share this name and DOB
     MAX_ATTEMPTS_EXCEEDED = "MAX_ATTEMPTS_EXCEEDED"
@@ -32,11 +31,12 @@ class ErrorCode(StrEnum):
     VALIDATION_ERROR = "VALIDATION_ERROR"
     BACKEND_FAILURE = "BACKEND_FAILURE"
     EMERGENCY_ACTIVE = "EMERGENCY_ACTIVE"  # conversation-level only (executor); the backend never raises it
+    SPELLING_REQUIRED = "SPELLING_REQUIRED"  # executor only: the caller hasn't spelled the names (CP8)
+    REGISTRATION_LIMIT = "REGISTRATION_LIMIT"  # executor only: one registration per call (CP8)
 
 
 HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.PATIENT_NOT_FOUND: 404,
-    ErrorCode.PATIENT_ALREADY_EXISTS: 409,
     ErrorCode.IDENTITY_VERIFICATION_FAILED: 401,
     ErrorCode.AMBIGUOUS_IDENTITY: 409,
     ErrorCode.PROVIDER_NOT_FOUND: 404,

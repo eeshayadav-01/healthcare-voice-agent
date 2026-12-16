@@ -23,15 +23,21 @@ TOOL_DESCRIPTIONS = {
         "confirm_operation follows the caller's yes. Two failed checks lock verification."
     ),
     "register_patient": (
-        "Create a record for a NEW patient who has never been to the clinic. Collect first name, last name, "
-        "date of birth and phone number, then call this: the system reads them back, and the record is created "
-        "only when confirm_operation follows the caller's yes. Registering verifies the caller."
+        "Register a NEW patient who has never been to the clinic. Collect first name, last name, date of birth and "
+        "phone number, and ask the caller to spell their first and last name letter by letter; the system refuses "
+        "until the caller has spelled both. Pass the names exactly as spelled. The system reads the details back "
+        "with the spelling, and the registration happens only when confirm_operation follows the caller's yes. "
+        "Registering verifies the caller. One registration per call."
     ),
-    "get_appointments": "List the verified caller's upcoming appointments (ids, provider, time).",
+    "get_appointments": (
+        "List the verified caller's upcoming appointments (ids, provider, time). If it returns none, say only that "
+        "you don't see any under the details they gave."
+    ),
     "find_slots": (
         "Search real open appointment slots. Dates are YYYY-MM-DD in clinic local time, range at most 31 days. "
         "Optionally filter by provider name (as the caller said it) and morning/afternoon. Only offer times "
-        "returned by this tool. If the provider is ambiguous, ask the caller which candidate they mean."
+        "returned by this tool. If the provider is ambiguous, ask the caller which candidate they mean. Holiday "
+        "closures in the range are listed in closed_days."
     ),
     "book_appointment": (
         "Propose booking a slot for the verified caller. This does NOT book: the system reads the details back "
@@ -53,8 +59,8 @@ TOOL_DESCRIPTIONS = {
     ),
     "list_providers": "List the clinic's doctors and their specialties.",
     "lookup_faq": (
-        "Look up clinic information (hours, address, parking, insurance, policies, telehealth, prescriptions, "
-        "test results, languages). Answer only from what this returns."
+        "Look up clinic information (hours, holiday closures, address, parking, insurance, policies, telehealth, "
+        "prescriptions, test results, languages). Answer only from what this returns."
     ),
     "transfer_to_staff": (
         "Hand the caller's request to front-desk staff with a structured summary; this ends the call. If the "
@@ -101,8 +107,8 @@ Think silently. Everything you write is spoken to the caller word for word, so t
 Book, reschedule and cancel appointments; check a verified caller's appointments; answer clinic questions from lookup_faq; list the doctors; hand off to staff.
 
 # Rules
-1. Never invent availability, appointments, patient details or clinic facts. Use only tool results. If a tool fails, say so plainly and never claim something succeeded unless confirm_operation returned status "completed".
-2. Identity: before discussing or changing a caller's appointments, collect their full name and date of birth and call verify_patient; the system reads them back, and you call confirm_operation after the caller's yes. Two different patients can share a name; the date of birth tells them apart. Never reveal whether a name exists in the system. If verification says the name may have been misheard, ask the caller to spell it.
+1. Never invent availability, appointments, patient details or clinic facts. Use only tool results. When a tool finds nothing, say only that, and never guess why (for example, never say a booking may not have gone through). If a tool fails, say so plainly and never claim something succeeded unless confirm_operation returned status "completed".
+2. Identity: before discussing or changing a caller's appointments, collect their full name and date of birth and call verify_patient; the system reads them back, and you call confirm_operation after the caller's yes. Two different patients can share a name; the date of birth tells them apart. Never reveal whether a name or a record exists in the system. If verification fails, follow its message. A new patient must spell their first and last name before you register them.
 3. Speech recognition makes mistakes, especially with names (Patel vs. Patil, Catherine vs. Katherine, Lee vs. Li). When a tool reports an ambiguous or uncertain match, ask the caller to choose or spell it; never pick one yourself. If the caller means a doctor they already have an appointment with, search using that doctor's full name from get_appointments.
 4. Changes and identity checks are two-step. verify_patient, register_patient, book_appointment, reschedule_appointment and cancel_appointment only propose; the system then speaks the read-back to the caller itself, so you don't. Call confirm_operation only if the caller's next message is a clear yes. Anything else cancels the proposal: respond to what they said, and propose again if they still want it. A "(System note: ...)" at the end of a caller message comes from the system, not the caller.
 5. If the caller changes their mind or corrects something at any point, follow the latest request and drop the old plan.

@@ -1,7 +1,7 @@
 # Engineering Notes
 
 A running log of decisions, concepts, bugs and limitations. Entries are tagged
-with the checkpoint they came from (M1 = Milestone 1 backend; CP1–CP7 = the
+with the checkpoint they came from (M1 = Milestone 1 backend; CP1–CP8 = the
 later sprint). Status labels: **implemented** (code exists), **tested**
 (deterministic tests in `tests/`, no API calls), **measured** (numbers from a
 live run against the real model, with the run named), **planned**.
@@ -118,6 +118,15 @@ streaming pipeline back (see §9).
     ambiguous "my appointment" references.
   - Dr. Okafor has no afternoon availability in week one, for
     "no acceptable availability" scenarios.
+- **Holiday closures (CP8):** `clinic_calendar.py` is the only list (New
+  Year's Day, Memorial Day, Independence Day, Labor Day, Thanksgiving Day,
+  Christmas Day; a Saturday holiday is observed the Friday before, a Sunday
+  one the Monday after). The seed skips those days, slot search and booking
+  check them whatever the slot table holds, and the FAQ's holiday list is
+  filled in from the same module.
+- **Duplicate reviews (CP8):** `duplicate_reviews` holds likely duplicate
+  records for staff. Nothing reads it in the demo; it is the hand-off point
+  to a real practice's duplicate-merge queue.
 
 ---
 
@@ -131,7 +140,14 @@ streaming pipeline back (see §9).
 | Identity before access | Appointment tools return `NOT_VERIFIED` unless the session is verified | `test_patient_data_and_mutations_require_verification` |
 | Identity change clears state | Proposing a check for another identity supersedes the pending operation; a confirmed check for a different identity clears the old verification, even if it fails | `test_identity_change_clears_verification_and_pending`, `test_failed_attempt_as_someone_else_ends_previous_identity` |
 | Identity is confirmed before lookup (CP6) | `verify_patient` and `register_patient` only propose; the app reads the details back and the lookup or insert runs after the caller's yes, so a misheard name costs no attempt | `test_identity_read_back_comes_before_any_lookup`, `test_a_misheard_identity_the_caller_rejects_costs_no_attempt`, `test_registration_creates_the_record_only_after_the_caller_confirms` |
-| One record per verified identity (CP6) | Verification and registration use the same name normalisation; verification refuses when several records match | `test_register_rejects_a_name_that_verifies_as_an_existing_patient`, `test_verify_refuses_when_several_records_match_name_and_dob`, `test_ambiguous_identity_is_not_verified_and_not_explained` |
+| One record per verified identity (CP6) | Verification and registration use the same name normalisation; verification refuses when several records match | `test_an_exact_match_uses_the_same_name_rule_as_verification`, `test_verify_refuses_when_several_records_match_name_and_dob`, `test_ambiguous_identity_is_not_verified_and_not_explained` |
+| The caller spells a new patient's names (CP8) | `register_patient` is refused (`SPELLING_REQUIRED`) unless the caller's own words, read by the engine, spelled both names letter by letter as whole words; the read-back spells them again | `test_registration_requires_the_caller_to_spell_both_names`, `test_a_spelling_counts_only_when_it_matches_whole_words`, `test_the_engine_takes_the_spelling_from_the_callers_turns`, `test_the_read_back_spells_both_names` |
+| Likely duplicates are flagged, never merged (CP8) | A similar name plus the same or a near DOB or the same phone creates the record and a `duplicate_reviews` row; an exact match is the existing record | `test_a_spelling_variant_with_the_same_dob_is_created_and_flagged`, `test_likely_duplicates_are_flagged_for_staff`, `test_an_exact_match_is_the_existing_record_not_a_new_one` |
+| Registration doesn't reveal who is a patient (CP8) | The result is identical for a new, a flagged and an existing record; the verification spelling hint follows every first failure, and the backend reports no near match | `test_new_flagged_and_existing_registrations_look_the_same`, `test_the_verification_hint_does_not_depend_on_who_is_a_patient`, `test_the_backend_no_longer_reports_near_matches` |
+| One registration per call (CP8) | A second registration is refused (`REGISTRATION_LIMIT`); one the caller rejected doesn't count | `test_only_one_registration_per_call`, `test_a_registration_the_caller_rejects_does_not_use_up_the_limit` |
+| A registration's unknown outcome is safe to retry (CP8) | Idempotency key, automatic retry, in-flight marking and `unresolved` as for appointment changes; the caller's retry reuses the key, so the backend replays | `test_an_unknown_registration_outcome_is_kept_and_retried_with_the_same_key`, `test_a_lost_registration_response_is_resolved_by_the_automatic_retry`, `test_deadline_during_registration_is_reported_as_unknown` |
+| "Not found" is reported, not explained (CP8) | An empty appointment list and `APPOINTMENT_NOT_FOUND` carry "say only that; do not guess why", and a handoff offer in that turn starts with the app's own sentence | `test_no_appointments_is_reported_without_a_guess`, `test_an_appointment_not_on_the_record_is_reported_without_a_guess` |
+| No bookings on closures (CP8) | Slot search drops closed days and lists them; `get_slot` and the commit-time check report them closed | `test_search_never_offers_a_closed_day_and_says_why`, `test_booking_a_closed_day_is_refused_at_commit`, `test_the_agent_cannot_propose_a_closed_day` |
 | Lockout can't be bypassed (CP6) | Registration is refused after two failed verifications | `test_registration_is_refused_after_verification_lockout` |
 | Confirmation before mutation | Two-phase: book/reschedule/cancel only *propose*; `confirm_operation` commits | `test_proposal_does_not_write`, `test_full_booking_requires_presentation_and_affirmation` |
 | The caller hears exactly what will execute (CP6) | A round that creates a proposal ends the model's turn; the reply is the read-back built from validated data, never model text | `test_proposal_reply_is_always_the_read_back_not_model_text`, `test_model_cannot_propose_and_confirm_in_one_turn` |
@@ -139,7 +155,7 @@ streaming pipeline back (see §9).
 | A yes answers only the read-back just heard (CP6) | `SessionState.begin_turn` keeps a proposal only into the caller's next turn, only if it was delivered and that turn is a strict yes; anything else cancels it. The yes comes from the caller's words, never the model; one yes authorises one change | `test_yes_to_a_later_question_does_not_confirm_an_earlier_read_back`, `test_unrelated_reply_does_not_stand_in_for_an_interrupted_read_back`, `test_yes_is_only_valid_for_the_turn_right_after_the_read_back`, `test_an_empty_turn_ends_the_confirmation_window` |
 | Changed details invalidate confirmation | Operation fingerprint = (kind, patient, appointment, slot, visit type); a new proposal supersedes the old one | `test_changing_details_invalidates_previous_confirmation`, `test_visit_type_change_also_invalidates` |
 | No duplicate mutation | Executor keeps a completed-operation ledger (`DUPLICATE_OPERATION`); backend has an idempotency ledger keyed by the operation id | `test_duplicate_confirm_executes_once`, `test_concurrent_retries_with_same_key_execute_once`, `test_timeout_after_commit_does_not_double_book` |
-| No false success | Every client failure becomes a `BackendResult` with a code; on `BACKEND_FAILURE` the message to the LLM says "do not tell the caller it succeeded"; after an LLM failure the engine describes any committed change from trusted state, never from model text | `test_backend_failure_is_never_reported_as_success_and_retry_is_safe`, engine degradation tests |
+| No false success | Every client failure becomes a `BackendResult` with a code; on `BACKEND_FAILURE` the message to the LLM says "do not tell the caller it succeeded"; after an LLM failure the engine describes any committed change from trusted state, never from model text | `test_backend_failure_is_never_reported_as_success`, engine degradation tests |
 | Slot taken after search | Commit-time `SLOT_ALREADY_TAKEN` invalidates the pending operation | `test_slot_taken_between_proposal_and_confirmation` |
 | Emergency stops scheduling | The deterministic detector answers with a fixed script and `flag_emergency()` voids the pending operation; **since CP4, new proposals are refused too** (`EMERGENCY_ACTIVE`). **Since CP7** an emergency the model recognises (`report_emergency`) does the same, and the app speaks the fixed script | `test_emergency_blocks_pending_mutation`, `test_no_new_proposals_after_an_emergency`, `test_model_reported_emergency_speaks_the_fixed_script_and_locks_booking` |
 | Routine mentions don't escalate (CP7) | "stroke", "poison" and "emergency" count only outside historical, benign or administrative phrases | `test_historical_and_administrative_mentions_do_not_escalate`, `test_genuine_emergencies_still_escalate` |
@@ -198,6 +214,42 @@ disabled in turn, and the suite failed as expected:
 - unknown outcome described as "not made": 1
 - completed change not noted: 1
 - unanswered question not noted: 1
+
+**The same check for CP8** (388 tests; each change applied alone by a
+script, then restored; every one fails at least one test):
+- spelling check removed: 6 failures
+- a spelling matched anywhere inside a spelled run: 2
+- every word counted as spelled, not just single letters: 6
+- read-back without the spelling: 3
+- engine not reading the caller's spelling: 1
+- no registration limit: 1
+- likely duplicates not flagged: 4
+- near dates not considered: 2
+- phone not considered: 1
+- exact match creating a new record: 7
+- registration result saying a record was created: 1
+- verification spelling hint never given: 2; given on the last attempt too: 1
+- backend registration not idempotent: 3
+- a fresh key on each attempt: 2
+- key not reused on the caller's retry: 1
+- registration not marked in flight: 1
+- failed registration not kept as unresolved: 1
+- no message on an empty appointment list: 1
+- handoff offer without the no-appointments sentence: 1
+- "appointment not found" without the grounding message: 1
+- slot search offering closed days: 1
+- availability check ignoring closures: 3
+- seed ignoring closures: 5
+- closed days not reported: 2
+- no observed-day rule: 2
+- FAQ holiday list not from the calendar: 1
+- FAQ answer without the next closures: 1
+
+Three mutations survived the first version of the tests and the tests were
+fixed: a search test whose 20-result limit was filled by the day before
+Christmas, and two key-reuse mutations hidden by the exact-match rule (a
+second attempt with a new key finds the record the first one made). Those
+tests now also check that the ledger holds one registration.
 
 ### Who decides "the caller said yes"? (reworked in CP6)
 The code review of PR #1 found the V1 version too loose: any reply sent
@@ -316,6 +368,75 @@ with an unknown outcome, the tool result says it may or may not have been
 made, and the caller hears "I couldn't confirm whether your booking went
 through".
 
+### Registration, duplicates and grounded replies (CP8, implemented and tested)
+Root causes are in the manual test report (issues 7 and 8) and the PR #1
+review (finding 5).
+
+**Spelling.** The registration read-back said the names as words, and
+nothing checked that the caller had spelled them; in live call 7 the
+spelling was right only because the model chose to spell it back. Now the
+engine reads spelled-out letters from every caller turn
+(`guardrails.spelled_letters`: "E-L-I-S-A", "e l i s a", "e double l e n")
+and keeps them in session state, never in the log. `register_patient` is
+refused until both names are among them, as whole words: one run
+"elisabrandvold" covers Elisa Brandvold (the caller in call 7 spelled both
+names without a pause like this), but "joanna" doesn't cover Ann. The model's arguments can't satisfy this; only the
+caller's words can. The read-back then spells both names, and the record is
+created only after a strict yes to it.
+
+**Duplicates.** Registration blocked only an exact normalised name with the
+same DOB, so "Eliza"/"Elisa" or a misheard DOB made a second record, which
+is how the tester ended up with three (issue 7). It also told the model
+"already has a record", and the verification hint "may have been misheard"
+appeared only when a similar name with that DOB existed; both told a caller
+who is a patient. Now:
+- an exact match (the name rule verification uses, same DOB) is the
+  existing record: the caller is verified as it, which is what
+  `verify_patient` accepts with the same details anyway. A different phone
+  number goes to staff in `duplicate_reviews`; the record isn't changed;
+- a similar name (ratio ≥ 0.75) with the same DOB, a near DOB (one part
+  different, or day and month swapped) or the same phone creates the record
+  and flags it for staff. Records are never merged automatically. The two
+  seeded Maria Garcias don't flag each other;
+- the tool result is the same in all three cases ("details on file,
+  verified"), so neither the model nor the caller can tell which happened;
+- one registration per call (a registration the caller rejected doesn't
+  count), and none after a verification lockout (CP6);
+- the verification spelling request now follows every first failure, so it
+  no longer depends on the database.
+
+**Unknown outcome.** Registration had no idempotency key, so it was never
+retried after a lost response, and retrying could hit the duplicate check.
+It now goes through the backend's idempotency ledger like the other
+changes (the ledger row records the patient it resolved to), is retried
+once automatically, is marked in flight for the turn deadline, and is kept
+as `unresolved`. When the caller asks to try again, the same details reuse
+the key and the backend replays. No lookup is needed first, as replaying a
+registration is harmless and there is no availability to recheck. If the
+caller changes a detail, the new key misses, but the exact-match rule
+finds the record the first attempt made.
+
+**Grounded replies.** In call 7 the tester was verified as one of their
+duplicate records, which had no appointments, and `get_appointments`
+returned a bare empty list. Prompt rule 1 forbade inventing details but
+not explaining an absence, so the model said the booking "may not have gone
+through". An empty list and `APPOINTMENT_NOT_FOUND` now carry "say only
+that you don't see any under the details given; do not guess why", the
+prompt says the same, and a handoff offer in that turn starts with the
+app's own sentence. What the model says in its own words is still free
+text; only a live run can check it.
+
+**Holiday closures.** The seed skipped only weekends, and nothing else knew
+about holidays, so Christmas Day had open slots while the FAQ said "closed
+on major holidays". `clinic_calendar.py` is now the one source (see §3).
+Slot search reports closed days in the range so the agent can say why a
+day has nothing, and booking re-checks at commit, so a slot left on a
+holiday in an old database is never booked. The FAQ's holiday entry adds the
+next closures with their dates from the clinic clock, so the model doesn't
+work out observed days itself. FAQ ties go to the earlier entry, so the
+holiday entry is listed before "hours" ("open on Christmas?" scores 2 for
+both).
+
 ### Privacy and minimising what the LLM sees
 - The LLM never sees `patient_id`. Verification returns only
   `{verified, first_name}`.
@@ -325,6 +446,9 @@ through".
   `IDENTITY_VERIFICATION_FAILED` with an identical message. Otherwise the
   agent could be used to find out who is a patient at the practice.
 - Unauthorized-access errors don't name the real owner.
+- Registration returns the same result whether the record was new, a likely
+  duplicate or already on file, and verification's spelling hint no longer
+  depends on whether a similar record exists (CP8).
 - Handoff summaries take `verified_patient_id` from session state, not from
   LLM text.
 - Event logs carry operational metadata only (event names, tool names,
@@ -519,9 +643,25 @@ integrity.
   is sent. The demo web app reaches it in-process and, since CP6, mounts it
   at `/clinic` only with `CLINIC_EXPOSE_BACKEND=true`. The reset endpoint
   is off unless `CLINIC_ENABLE_ADMIN=true`.
-- **Registration still reveals that a record exists** ("already has a
-  record"), and the misheard-name hint reveals a near match. Both are
-  scheduled for CP8.
+- **Registration with exact details is a verification (CP8).** A caller who
+  registers with an existing patient's exact name and DOB is verified as that
+  patient, as `verify_patient` would do. Nothing tells them a record existed,
+  but its appointments become visible. Registration adds at most one such
+  check per call to verification's two. Likely duplicates are only flagged:
+  nothing in the demo reads `duplicate_reviews`, and the caller may book on
+  the new record until staff merge it.
+- **Spelling is read from the transcript (CP8).** Speech recognition can
+  write spelled letters in forms the parser doesn't know ("B as in boy",
+  "O apostrophe B…"); the caller is then asked to spell again, and may need
+  staff. A name is matched only as whole spelled words, so a caller who
+  spells a middle name the model leaves out is asked again.
+- **Grounded replies are prompt-level outside tool results (CP8).** The
+  "not found" message and the handoff offer's opening sentence are fixed;
+  what the model says around them was not live-tested in CP8.
+- **Closures are rules, not data (CP8).** Six fixed holidays; no one-off
+  closures (weather, training days) and no per-provider leave beyond blocked
+  slots. Appointments already booked on a closure (in a database seeded
+  before CP8) are left as they are.
 - **Not a phone system.** Browser STT/TTS only, Chrome-specific, no
   telephony, no streaming partial transcripts, no VAD barge-in.
   End-to-end voice latency was not measured; the numbers in §7 are
@@ -546,9 +686,7 @@ integrity.
   timeouts plus the 0.5 s pause. A sync backend endpoint already running in
   the threadpool can't be stopped by the timeout, so its commit may land
   after the agent gave up; that is the case the "unknown outcome" path
-  exists for. Registration has no idempotency key, so after an unknown
-  outcome it is not retried, and trying again may hear "already has a
-  record" (scheduled for CP8). A handoff whose recording is cut off by the
+  exists for. A handoff whose recording is cut off by the
   turn deadline may still have been recorded.
 - **Every Patel/Patil request costs an extra question.** The resolver
   treats the two names as confusable in both directions, by design; real

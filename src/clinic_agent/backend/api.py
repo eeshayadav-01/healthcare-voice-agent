@@ -97,8 +97,8 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         return ok(svc.verify_patient(body.full_name, body.dob))
 
     @app.post("/patients")
-    def register(body: m.RegisterRequest, svc: Svc) -> dict:
-        return ok(svc.register_patient(body.first_name, body.last_name, body.dob, body.phone))
+    def register(body: m.RegisterRequest, svc: Svc, key: IdempotencyKey) -> dict:
+        return ok(svc.register_patient(body.first_name, body.last_name, body.dob, body.phone, idempotency_key=key))
 
     @app.get("/patients/{patient_id}/appointments")
     def list_appointments(patient_id: int, svc: Svc) -> dict:

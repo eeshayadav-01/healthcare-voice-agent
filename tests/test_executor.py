@@ -64,9 +64,10 @@ async def test_verify_success_exposes_no_patient_id(executor):
     assert executor.state.verified_patient_id == 1
 
 
-async def test_verify_failures_are_indistinguishable(executor):
-    unknown = await verify(executor, {"full_name": "Nobody Here", "date_of_birth": "1980-01-01"})
-    wrong_dob = await verify(executor, {"full_name": "Maria Garcia", "date_of_birth": "1985-03-15"})
+async def test_verify_failures_are_indistinguishable(app, faq, clock):
+    # Each in a fresh call, so both are a first attempt.
+    unknown = await verify(make_executor(app, faq, clock), {"full_name": "Nobody Here", "date_of_birth": "1980-01-01"})
+    wrong_dob = await verify(make_executor(app, faq, clock), {"full_name": "Maria Garcia", "date_of_birth": "1985-03-15"})
     assert code(unknown) == code(wrong_dob) == "IDENTITY_VERIFICATION_FAILED"
     assert unknown["error"]["message"] == wrong_dob["error"]["message"]
 
@@ -434,12 +435,6 @@ async def test_misheard_name_with_matching_dob_asks_for_spelling(executor):
     assert ok["verified"] and ok["first_name"] == "Katherine"
 
 
-async def test_no_spelling_hint_without_dob_match(executor):
-    res = await verify(executor, {"full_name": "Catherine Lee", "date_of_birth": "1990-01-01"})
-    assert code(res) == "IDENTITY_VERIFICATION_FAILED"
-    assert "spell" not in res["error"]["message"]
-
-
 async def test_list_providers_is_grounded_and_minimal(executor):
     res = await executor.execute("list_providers", {})
     assert [p["name"] for p in res["providers"]] == ["Dr. Priya Patel", "Dr. Rajiv Patil", "Dr. James Okafor"]
@@ -482,14 +477,17 @@ async def test_registration_is_refused_after_verification_lockout(executor, conn
 
 
 async def test_registration_creates_the_record_only_after_the_caller_confirms(executor, conn):
+    from clinic_agent.agent import guardrails
+
     patients = conn.execute("SELECT COUNT(*) FROM patients").fetchone()[0]
+    executor.state.note_spelling(guardrails.spelled_letters("A-N-A L-O-P-E-Z"))
     res = await executor.execute(
         "register_patient", {"first_name": "Ana", "last_name": "Lopez", "date_of_birth": "2000-02-02", "phone": "555-0199"}
     )
     assert res["status"] == "awaiting_confirmation" and "Ana Lopez" in res["read_back"]
     assert conn.execute("SELECT COUNT(*) FROM patients").fetchone()[0] == patients
     done = await confirm(executor, res["operation_id"])
-    assert done == {"ok": True, "registered": True, "verified": True, "first_name": "Ana"}
+    assert done["ok"] and done["verified"] and done["first_name"] == "Ana"
     assert conn.execute("SELECT COUNT(*) FROM patients").fetchone()[0] == patients + 1
 
 

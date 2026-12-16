@@ -16,6 +16,13 @@ caller's next turn, after the transport reported that read-back as fully
 delivered and the caller's words were a strict yes (SessionState.begin_turn,
 fed by the engine from the transcript, never from LLM arguments).
 
+Since CP8:
+  * registration needs the caller's own spelling of both names (taken from
+    their words by the engine), its read-back spells them, it is limited to
+    one per call, and it carries an idempotency key like the other changes;
+  * a registration's result never says whether the record already existed;
+  * "nothing found" results tell the model to say only that, never why.
+
 Since CP7:
   * a handoff to staff is recorded only if the caller asked for a person
     (their own words, this turn or the last) or said yes to the app's offer;
@@ -35,15 +42,19 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from clinic_agent.agent.guardrails import name_words, spelled_words
 from clinic_agent.agent.state import PendingOperation, SessionState
 from clinic_agent.backend.models import ErrorCode, PartOfDay, VisitType
+from clinic_agent.clinic_calendar import upcoming_closures
 from clinic_agent.clock import Clock, clinic_today
 from clinic_agent.tools.client import BackendResult, ClinicClient
 from clinic_agent.tools.faq import FaqKnowledgeBase
 
 MAX_VERIFY_ATTEMPTS = 2
+MAX_REGISTRATIONS = 1  # per call (CP8)
 VERIFY_STEP = "verify_identity"
 RETRY_DELAY_S = 0.5  # pause before the one automatic retry of a failed commit
+CHANGE_KINDS = ("book", "reschedule", "cancel")
 
 VISIT_LABELS = {
     "new_patient": "new patient visit",
@@ -213,7 +224,9 @@ HANDOFF_OFFER = (
 # would have said first is dropped (CP7 live check, call 3: the caller heard
 # the offer but not that verification had failed). The offer therefore starts
 # with these sentences, chosen from tool results of the same turn.
-CHANGE_LABELS = {"book": "booking", "reschedule": "change to your appointment", "cancel": "cancellation"}
+CHANGE_LABELS = {
+    "book": "booking", "reschedule": "change to your appointment", "cancel": "cancellation", "register": "registration",
+}
 SAY_NOT_VERIFIED = "I wasn't able to verify your identity with those details."
 SAY_EMERGENCY = {
     "medical": "I can't book or change appointments on this call. If this is an emergency, please call 911 now.",
@@ -226,6 +239,20 @@ SAY_SYSTEM_DOWN = "Our clinic system isn't responding right now."
 SAY_NOT_MADE = SAY_SYSTEM_DOWN + " Your {label} was not made."
 SAY_UNKNOWN = SAY_SYSTEM_DOWN + " I couldn't confirm whether your {label} went through."
 SAY_NO_ANSWER = "I don't have that information."
+SAY_NO_APPOINTMENTS = "I don't see any upcoming appointments under the name and date of birth you gave."
+
+# Grounded replies (CP8, live call 7): with no appointments on the record it
+# verified, the model guessed that a booking "may not have gone through".
+NO_APPOINTMENTS = (
+    "No upcoming appointments were found on this caller's record. Tell them only that you don't see any upcoming "
+    "appointments under the name and date of birth they gave. Do not guess why: never say a booking failed, didn't "
+    "go through, was cancelled or may be under other details. If they believe they have one, offer to have the "
+    "front desk look into it."
+)
+NOT_ON_RECORD = (
+    "That appointment is not among this caller's upcoming appointments. Call get_appointments and tell the caller "
+    "only what it returns; do not guess why."
+)
 
 
 def describe_outcome(outcome: dict) -> str:
@@ -244,6 +271,36 @@ AWAITING_INSTRUCTION = (
     "Otherwise the request is cancelled automatically: respond to what they said."
 )
 
+CANT_VERIFY = error(
+    ErrorCode.IDENTITY_VERIFICATION_FAILED,
+    "This caller can't be verified automatically. Do not try again or explain why; offer to pass their request to staff.",
+)
+VERIFY_RETRY = (
+    "No patient record matches those details. Ask the caller to spell their first and last name letter by letter "
+    "and to say their date of birth again, then call verify_patient once more."
+)
+VERIFY_FAILED = "No patient record matches that name and date of birth."
+
+# Registration (CP8). The result is the same whether the record was created,
+# created and flagged as a likely duplicate, or already existed.
+REGISTERED = (
+    "The caller's details are on file and they are verified. Do not say whether a new record was created or "
+    "whether one was on file before."
+)
+REGISTRATION_LIMIT = error(
+    ErrorCode.REGISTRATION_LIMIT,
+    "Only one registration can be made per call. Offer to pass the request to front desk staff instead.",
+)
+REGISTER_NOT_MADE = (
+    "The clinic system did not respond (tried twice), so the record was not created. Tell the caller plainly. "
+    "Do not retry now; if the caller asks to try again later in the call, call register_patient again."
+)
+REGISTER_UNKNOWN = (
+    "The clinic system did not confirm the registration (tried twice), and it may or may not have been made. "
+    "Do not say it succeeded or that it failed: say you couldn't confirm it. Do not retry now; if the caller asks "
+    "to try again later in the call, call register_patient again with the same details."
+)
+
 LOCKED_OUT = error(
     ErrorCode.MAX_ATTEMPTS_EXCEEDED,
     "Identity could not be verified after two attempts, so verifying or registering is not possible in this call. "
@@ -257,6 +314,11 @@ def _with_article(label: str) -> str:
 
 def _spoken_date(d: date) -> str:
     return f"{d:%B} {d.day}, {d.year}"
+
+
+def _spelled(*names: str) -> str:
+    """ "Elisa", "De La Cruz" -> "E-L-I-S-A, D-E, L-A, C-R-U-Z" """
+    return ", ".join("-".join(word.upper()) for name in names for word in name_words(name))
 
 
 class ToolExecutor:
@@ -340,6 +402,8 @@ class ToolExecutor:
             state.note_for_caller(describe_outcome(result))
         elif name == "lookup_faq" and result.get("found") is False:
             state.note_for_caller(SAY_NO_ANSWER)
+        elif name == "get_appointments" and result.get("ok") and result.get("appointments") == []:
+            state.note_for_caller(SAY_NO_APPOINTMENTS)
 
     # ------------------------------------------------------------ identity
 
@@ -366,6 +430,21 @@ class ToolExecutor:
         # Registering verifies the caller, so it must not get round a lockout.
         if self._locked_out:
             return LOCKED_OUT
+        if self.state.registrations >= MAX_REGISTRATIONS:
+            return REGISTRATION_LIMIT
+        # The caller's own words must spell both names: the model's arguments can't stand in for that.
+        first, last = name_words(inp.first_name), name_words(inp.last_name)
+        covered = spelled_words(first + last, self.state.spelled)
+        missing = [label for label, indexes in (("first", range(len(first))), ("last", range(len(first), len(first + last))))
+                   if not indexes or not set(indexes) <= covered]
+        if missing:
+            what = "first and last name" if len(missing) == 2 else f"{missing[0]} name"
+            return error(
+                ErrorCode.SPELLING_REQUIRED,
+                f"Before registering, ask the caller to spell their {what} letter by letter. The system checks the "
+                "caller's own words, so call register_patient again only after they have spelled it, using exactly "
+                "those letters.",
+            )
         op = PendingOperation(
             kind="register",
             identity={
@@ -375,10 +454,18 @@ class ToolExecutor:
                 "phone": inp.phone,
             },
             read_back=(
-                f"Just to confirm, I'll create a new patient record for {inp.first_name} {inp.last_name}, "
-                f"born {_spoken_date(inp.date_of_birth)}, with the phone number {inp.phone}. Is that right?"
+                f"Just to confirm, I'll register you as {inp.first_name} {inp.last_name}, spelled "
+                f"{_spelled(inp.first_name, inp.last_name)}, born {_spoken_date(inp.date_of_birth)}, "
+                f"with the phone number {inp.phone}. Is that right?"
             ),
         )
+        u = self.state.unresolved
+        if u is not None and u.kind == "register":
+            # The caller asked to try again: the same details reuse the key, so
+            # a registration that did go through is replayed, not made twice.
+            if u.fingerprint == op.fingerprint:
+                op.idempotency_key = u.key
+            self.state.drop_unresolved("retried" if op.idempotency_key else "superseded")
         return self._awaiting(self.state.propose(op))
 
     async def _commit_verify(self, op: PendingOperation) -> dict:
@@ -409,24 +496,16 @@ class ToolExecutor:
             self.state.reset_failures(VERIFY_STEP)
             return {"ok": True, "verified": True, "first_name": res.data["first_name"]}
         if res.code == ErrorCode.AMBIGUOUS_IDENTITY:
-            return error(
-                ErrorCode.IDENTITY_VERIFICATION_FAILED,
-                "This caller can't be verified automatically. Do not try again or explain why; "
-                "offer to pass their request to staff.",
-            )
+            return CANT_VERIFY
         if res.code in (ErrorCode.PATIENT_NOT_FOUND, ErrorCode.IDENTITY_VERIFICATION_FAILED):
             # Collapse "no such patient" and "wrong DOB" so callers can't probe
-            # which names exist in the practice.
+            # which names exist in the practice. The spelling request follows
+            # every first failure (CP8): when it depended on a similar record
+            # existing, it told the caller that one did.
             count = self.state.record_failure(VERIFY_STEP)
-            message = "No patient record matches that name and date of birth."
-            if res.details.get("near_match") and count < MAX_VERIFY_ATTEMPTS:
-                message += (
-                    " The name may have been misheard. Ask the caller to spell their first and last name"
-                    " letter by letter, then call verify_patient once more with the spelling."
-                )
             return error(
                 ErrorCode.IDENTITY_VERIFICATION_FAILED,
-                message,
+                VERIFY_RETRY if count < MAX_VERIFY_ATTEMPTS else VERIFY_FAILED,
                 attempts_remaining=max(0, MAX_VERIFY_ATTEMPTS - count),
             )
         return from_backend(res)
@@ -436,31 +515,30 @@ class ToolExecutor:
             self.state.invalidate_pending("locked_out")
             return LOCKED_OUT
         ident = op.identity
-        # Registration has no idempotency key, so it is resent only if the
-        # first attempt certainly wasn't written (an unknown outcome is CP8).
+        # Idempotent since CP8, so it is retried like an appointment change and
+        # marked in flight, so a turn cut short says the outcome is unknown.
+        self.state.in_flight = op.id
         res = await self._send(
             lambda: self.client.register_patient(
-                ident["first_name"], ident["last_name"], date.fromisoformat(ident["date_of_birth"]), ident["phone"]
-            ),
-            idempotent=False,
+                ident["first_name"], ident["last_name"], date.fromisoformat(ident["date_of_birth"]), ident["phone"],
+                idempotency_key=op.key,
+            )
         )
+        self.state.in_flight = None
         if res.code == ErrorCode.BACKEND_FAILURE:
-            self.state.invalidate_pending("backend_failure")
-            if res.outcome_unknown:
-                message = ("The system did not confirm whether the record was created. Do not say it was or wasn't. "
-                           "If the caller asks to try again, call register_patient again.")
-            else:
-                message = ("The record was not created: the system is not responding. Do not retry now; if the "
-                           "caller asks to try again, call register_patient again.")
-            return from_backend(res, message)
+            self.state.park_unresolved(res.outcome_unknown)
+            unknown = self.state.unresolved.outcome_unknown
+            return error(
+                ErrorCode.BACKEND_FAILURE, REGISTER_UNKNOWN if unknown else REGISTER_NOT_MADE,
+                retryable=False, outcome_unknown=unknown,
+            )
         self.state.take_pending()
         if not res.ok:
-            if res.code == ErrorCode.PATIENT_ALREADY_EXISTS:
-                return from_backend(res, "This caller already has a record. Verify their identity with verify_patient instead.")
-            return from_backend(res)
+            return CANT_VERIFY if res.code == ErrorCode.AMBIGUOUS_IDENTITY else from_backend(res)
         self.state.clear_identity("identity_changed")
         self.state.set_verified(res.data["patient_id"], res.data["first_name"])
-        return {"ok": True, "registered": True, "verified": True, "first_name": res.data["first_name"]}
+        self.state.registrations += 1
+        return {"ok": True, "verified": True, "first_name": res.data["first_name"], "message": REGISTERED}
 
     # ------------------------------------------------------------- reading
 
@@ -470,7 +548,10 @@ class ToolExecutor:
         res = await self.client.list_appointments(self.state.verified_patient_id)
         if not res.ok:
             return from_backend(res)
-        return {"ok": True, "appointments": [_appointment_view(a) for a in res.data["appointments"]]}
+        result = {"ok": True, "appointments": [_appointment_view(a) for a in res.data["appointments"]]}
+        if not result["appointments"]:
+            result["message"] = NO_APPOINTMENTS
+        return result
 
     async def _find_slots(self, inp: FindSlotsInput) -> dict:
         provider_id = None
@@ -506,8 +587,13 @@ class ToolExecutor:
         }
         if provider_name:
             result["provider"] = provider_name
+        closed = [f"{d['spoken']} ({d['name']})" for d in res.data.get("closed_days", [])]
+        if closed:
+            result["closed_days"] = closed
         if not result["slots"]:
             result["message"] = "No availability matches. Offer different dates, times, or providers."
+            if closed:
+                result["message"] += " The clinic is closed on the days in closed_days; say so if the caller asked for one."
         return result
 
     # ----------------------------------------------- mutations: phase 1 (propose)
@@ -517,6 +603,11 @@ class ToolExecutor:
         if not res.ok:
             return res
         availability = res.data["availability"]
+        if availability == "closed":
+            return BackendResult(
+                ok=False, code=ErrorCode.SLOT_UNAVAILABLE.value,
+                message=f"The clinic is closed that day ({res.data['closure']}). Offer a time on another day.",
+            )
         if availability == "taken":
             return BackendResult(ok=False, code=ErrorCode.SLOT_ALREADY_TAKEN.value, message="That time is already taken.")
         if availability != "available":
@@ -529,9 +620,11 @@ class ToolExecutor:
             if res.code == ErrorCode.UNAUTHORIZED_APPOINTMENT_ACCESS:
                 self.state.log("unauthorized_access_attempt", appointment_id=appointment_id)
                 return BackendResult(ok=False, code=res.code, message="That appointment is not on this caller's record.")
+            if res.code == ErrorCode.APPOINTMENT_NOT_FOUND:
+                return BackendResult(ok=False, code=res.code, message=NOT_ON_RECORD)
             return res
         if res.data["status"] != "booked":
-            return BackendResult(ok=False, code=ErrorCode.APPOINTMENT_NOT_FOUND.value, message="That appointment is no longer active.")
+            return BackendResult(ok=False, code=ErrorCode.APPOINTMENT_NOT_FOUND.value, message=NOT_ON_RECORD)
         return res.data
 
     async def _settle_unresolved(self) -> dict | None:
@@ -541,7 +634,7 @@ class ToolExecutor:
         it still can't be checked); None if proposing may go ahead.
         """
         u = self.state.unresolved
-        if u is None or not u.outcome_unknown:
+        if u is None or not u.outcome_unknown or u.kind not in CHANGE_KINDS:
             return None
         res = await self.client.get_operation(u.key, u.patient_id)
         if not res.ok:
@@ -659,7 +752,7 @@ class ToolExecutor:
                 ErrorCode.STALE_CONFIRMATION,
                 "That confirmation no longer matches a current request. Re-check the details with the caller.",
             )
-        is_change = op.kind in ("book", "reschedule", "cancel")
+        is_change = op.kind in CHANGE_KINDS
         not_permitted = state.transferred or (
             is_change and (state.emergency_detected or op.patient_id != state.verified_patient_id)
         )
@@ -702,16 +795,17 @@ class ToolExecutor:
             return from_backend(res, "That time was just taken by someone else. Nothing was booked. Offer to find another time.")
         return from_backend(res)
 
-    async def _send(self, call: Callable[[], Awaitable[BackendResult]], *, idempotent: bool = True) -> BackendResult:
+    async def _send(self, call: Callable[[], Awaitable[BackendResult]]) -> BackendResult:
         """Send, and on a backend failure retry once after a short pause.
 
         The retry is bounded here, in code: the model never retries a commit
-        itself. A request that isn't idempotent is resent only if the first
-        attempt certainly wasn't written. The result says the outcome is
-        unknown if either attempt may have been written.
+        itself. Every request sent here is a lookup (verification) or carries
+        an idempotency key (since CP8, registration too), so the retry can't
+        execute twice. The result says the outcome is unknown if either
+        attempt may have been written.
         """
         res = await call()
-        if res.code != ErrorCode.BACKEND_FAILURE or (res.outcome_unknown and not idempotent):
+        if res.code != ErrorCode.BACKEND_FAILURE:
             return res
         first_unknown = res.outcome_unknown
         self.state.log("commit_retry", outcome_unknown=first_unknown)
@@ -759,7 +853,13 @@ class ToolExecutor:
                 "found": False,
                 "message": "The clinic knowledge file has no answer to this. Say you don't have that information and offer a staff transfer.",
             }
-        return {"ok": True, "found": True, "answers": [{"topic": e.id, "answer": e.answer} for e in entries]}
+        answers = []
+        for e in entries:
+            answer = e.answer
+            if e.id == "holidays":  # dates from the clinic calendar, not from the model
+                answer = f"{answer} {upcoming_closures(clinic_today(self.clock))}".strip()
+            answers.append({"topic": e.id, "answer": answer})
+        return {"ok": True, "found": True, "answers": answers}
 
     async def _report_emergency(self, inp: ReportEmergencyInput) -> dict:
         self.state.flag_emergency(inp.category, source="model")
