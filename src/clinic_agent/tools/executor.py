@@ -36,6 +36,7 @@ Since CP7:
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Literal
@@ -81,10 +82,22 @@ def _dob_not_future(v: date) -> date:
     return v
 
 
+def _name_case(v: str) -> str:
+    """ "NOAH" / "noah" -> "Noah", "O'BRIEN" -> "O'Brien"; mixed case ("McDonald") is kept.
+
+    CP8 live check, call 6: a caller who spelled in capitals was read back,
+    stored and greeted as "NOAH BECKER".
+    """
+    if v.isupper() or v.islower():
+        return re.sub(r"[a-z]+", lambda m: m.group().capitalize(), v.lower())
+    return v
+
+
 class VerifyPatientInput(_Input):
     full_name: str = Field(min_length=3, max_length=100)
     date_of_birth: date
     check_dob = field_validator("date_of_birth")(_dob_not_future)
+    check_name = field_validator("full_name")(_name_case)
 
 
 class RegisterPatientInput(_Input):
@@ -93,6 +106,7 @@ class RegisterPatientInput(_Input):
     date_of_birth: date
     phone: str = Field(pattern=r"^[0-9()+\-. ]{7,20}$")
     check_dob = field_validator("date_of_birth")(_dob_not_future)
+    check_names = field_validator("first_name", "last_name")(_name_case)
 
 
 class GetAppointmentsInput(_Input):

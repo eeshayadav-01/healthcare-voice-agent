@@ -25,7 +25,8 @@ TOOL_DESCRIPTIONS = {
     "register_patient": (
         "Register a NEW patient who has never been to the clinic. Collect first name, last name, date of birth and "
         "phone number, and ask the caller to spell their first and last name letter by letter; the system refuses "
-        "until the caller has spelled both. Pass the names exactly as spelled. The system reads the details back "
+        "until the caller has spelled both. Pass the names with exactly the letters spelled, in normal capitalisation "
+        "(Noah, not NOAH). The system reads the details back "
         "with the spelling, and the registration happens only when confirm_operation follows the caller's yes. "
         "Registering verifies the caller. One registration per call."
     ),

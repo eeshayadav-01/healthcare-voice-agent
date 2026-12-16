@@ -436,3 +436,32 @@ async def test_verified_identity_still_lists_its_appointments(executor):
     await verify(executor, MARIA_1)
     res = await executor.execute("get_appointments", {})
     assert [a["appointment_id"] for a in res["appointments"]] == [1] and "message" not in res
+
+
+# ------------------------------------------- found by the CP8 live check
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "spoken", "stored"),
+    [
+        ("NOAH", "BECKER", "N-O-A-H, B-E-C-K-E-R", "Noah Becker"),  # live call 6: the model copied the capitals
+        ("noah", "becker", "n o a h b e c k e r", "Noah Becker"),
+        ("MARY-ANN", "O'BRIEN", "m a r y a n n, o b r i e n", "Mary-Ann O'Brien"),
+        ("Noah", "McDonald", "n o a h, m c d o n a l d", "Noah McDonald"),  # mixed case is the caller's: kept
+    ],
+)
+async def test_names_spelled_in_capitals_are_stored_with_normal_capitalisation(executor, conn, first, last, spoken, stored):
+    executor.state.note_spelling(guardrails.spelled_letters(spoken))
+    res = await executor.execute(
+        "register_patient", {"first_name": first, "last_name": last, "date_of_birth": "1988-04-04", "phone": "555-0166"}
+    )
+    assert f"register you as {stored}, spelled" in res["read_back"]
+    await confirm(executor, res["operation_id"])
+    row = conn.execute("SELECT first_name, last_name FROM patients ORDER BY id DESC LIMIT 1").fetchone()
+    assert f"{row[0]} {row[1]}" == stored
+    assert executor.state.verified_first_name == stored.split()[0]
+
+
+async def test_the_identity_read_back_uses_normal_capitalisation(executor):
+    res = await executor.execute("verify_patient", {"full_name": "MARIA GARCIA", "date_of_birth": "1985-03-14"})
+    assert "your name as Maria Garcia," in res["read_back"]

@@ -215,7 +215,7 @@ disabled in turn, and the suite failed as expected:
 - completed change not noted: 1
 - unanswered question not noted: 1
 
-**The same check for CP8** (388 tests; each change applied alone by a
+**The same check for CP8** (388 tests, 393 with the live-check fix; each change applied alone by a
 script, then restored; every one fails at least one test):
 - spelling check removed: 6 failures
 - a spelling matched anywhere inside a spelled run: 2
@@ -577,6 +577,44 @@ handoff, ask once what the call is about so staff have context.
    that turn (above). Same risk, same fix, for an outage, an emergency
    refusal, a commit that failed or whose outcome is unknown, and a
    completed change.
+
+### CP8: found by the live check (regression tested)
+
+**Live check after CP8 (2026-12-16, measured):** 7 calls typed through the
+live web API with the browser's delivered/interrupted signals, 44 model
+calls, $0.21. Held: the agent asked new patients to spell both names before
+registering, and every registration read-back was spelled; a second
+registration in one call was declined; "Catherine Lee" with Katherine
+Lee's DOB was created and flagged (same DOB), and a James Wilson with a DOB
+one day off and his phone was flagged too (near DOB, same phone), with
+nothing said about existing records; an exact re-registration of a Maria
+Garcia found her record and appointment and sent the new phone number to
+staff; after a failed verification the agent asked for the spelling and
+the DOB again; with no appointments it said only "I don't see any
+upcoming appointments under the name and date of birth you gave"; it
+refused Christmas Day and offered real slots on Christmas Eve, mentioned
+the Christmas closure unprompted in a search over that week, and answered
+the holiday FAQ from the calendar; a registration whose responses were
+lost was reported as unconfirmed, kept, and replayed under the same key on
+"try again" (one record, one ledger row).
+
+1. **Names spelled in capitals were stored in capitals.** The caller
+   spelled "N-O-A-H, B-E-C-K-E-R"; the tool description said to pass the
+   names "exactly as spelled", so the model sent "NOAH BECKER", which the
+   read-back, the record and the greeting all used. New in CP8. *Fix:* a
+   name that arrives all in capitals or all in lower case gets normal
+   capitalisation in the tool's input model ("O'BRIEN" -> "O'Brien";
+   "McDonald" is kept), for registration and verification; the
+   description now says "normal capitalisation". Re-checked live in a
+   seventh call. Removing the fix fails 4 tests.
+
+Not fixed, noted: after an exact re-registration the agent offered "a new
+patient appointment", because the caller had said they were new (the
+model isn't told a record existed, by design). It called Christmas Eve "a
+regular weekday" by inference from the holiday list. A handoff offer in a
+later turn doesn't repeat that no appointments were found (the model had
+said so in the turn before; CP7 keeps reasons for one turn). A search that
+needed a second `find_slots` took 6.1 s (CP9 latency work).
 
 ---
 
