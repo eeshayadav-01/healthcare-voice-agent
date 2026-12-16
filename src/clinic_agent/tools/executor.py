@@ -177,6 +177,10 @@ LOCKED_OUT = error(
 )
 
 
+def _with_article(label: str) -> str:
+    return f"{'an' if label[0] in 'aeiou' else 'a'} {label}"
+
+
 def _spoken_date(d: date) -> str:
     return f"{d:%B} {d.day}, {d.year}"
 
@@ -435,7 +439,7 @@ class ToolExecutor:
             slot_id=inp.slot_id,
             visit_type=inp.visit_type,
             read_back=(
-                f"To confirm, I'll book a {VISIT_LABELS[inp.visit_type]} with {slot['provider']} "
+                f"To confirm, I'll book {_with_article(VISIT_LABELS[inp.visit_type])} with {slot['provider']} "
                 f"on {slot['spoken']}. Shall I go ahead?"
             ),
         )

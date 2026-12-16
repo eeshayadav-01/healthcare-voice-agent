@@ -511,3 +511,15 @@ async def test_identity_read_back_answered_with_a_correction_verifies_nobody(app
     res = await engine.handle("No, it's Garcia, G A R C I A")
     assert res.tool_calls[-1]["code"] == "STALE_CONFIRMATION"
     assert not engine.state.is_verified and engine.state.failures["verify_identity"] == 0
+
+
+# Found in the live CP6 session: a natural answer to the identity read-back.
+@pytest.mark.parametrize("text", ["Yes that's me.", "That's me", "Yep, it's me", "Yes, that is me, thanks"])
+def test_thats_me_confirms_an_identity_read_back(text):
+    assert guardrails.is_affirmation(text, "verify")
+    assert guardrails.is_affirmation(text, "register")
+
+
+@pytest.mark.parametrize("action", ["book", "cancel", "reschedule", None])
+def test_thats_me_is_not_a_yes_to_an_appointment_read_back(action):
+    assert not guardrails.is_affirmation("Yes that's me", action)

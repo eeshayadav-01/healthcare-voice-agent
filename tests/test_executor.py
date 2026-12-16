@@ -533,3 +533,13 @@ async def test_ambiguous_identity_is_not_verified_and_not_explained(executor, co
     assert "can't be verified automatically" in res["error"]["message"]
     assert not executor.state.is_verified
     assert executor.state.failures["verify_identity"] == 0  # the caller gave correct details
+
+
+async def test_read_back_uses_the_right_article(executor, service):
+    # Found in the live CP6 session: "I'll book a annual physical".
+    await verify(executor, MARIA_1)
+    slot = free_slot_ids(service)[0]
+    res = await executor.execute("book_appointment", {"slot_id": slot, "visit_type": "annual_physical"})
+    assert "book an annual physical with" in res["read_back"]
+    res = await executor.execute("book_appointment", {"slot_id": slot, "visit_type": "follow_up"})
+    assert "book a follow-up visit with" in res["read_back"]

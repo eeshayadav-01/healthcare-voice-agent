@@ -182,8 +182,17 @@ confirm it turns later, as the answer to a different question. Since CP6:
   ahead, thanks"). "Sure, let me grab a pen", "Yes, the Thursday one" and
   "Yes book it for my daughter" are not. A phrase that names an action
   ("yes, please cancel it") counts only when it matches the pending
-  operation, so one yes can't fit one read-back and not another. Every yes
-  the live eval's scripted caller uses passes.
+  operation, so one yes can't fit one read-back and not another; "that's
+  me" counts only for an identity read-back (added after the live check
+  below rejected it). Every yes the live eval's scripted caller uses passes.
+
+**Live check after CP6 (2026-12-15, measured):** 7 calls typed through the
+live web API with the browser's delivered/interrupted signals, 55 model
+calls, $0.23. Interrupting a read-back, asking a question after it, a "yes,
+but" correction and saying yes before any read-back each left the database
+unchanged until a yes to a fresh read-back; the database matched every
+reply. Two defects found and fixed: "book a annual physical" in the
+read-back template, and "Yes that's me" not accepted for identity.
 - **The same applies to identity.** Name and date of birth are read back by
   the app and confirmed before the lookup runs.
 

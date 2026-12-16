@@ -12,3 +12,4 @@
 {"run": "20261214-142206-final-d", "cost_usd": 0.39832, "scenarios": 15}
 {"run": "manual-browser-2026-12-14", "cost_usd": 0.6321, "scenarios": 0, "note": "manual Chrome testing by the project owner, 10 calls / 175 model calls; cost computed from logged llm_call tokens; report in evals/manual/2026-12-14-browser-session.md"}
 {"run": "manual-scripted-2026-12-14", "cost_usd": 0.12678, "scenarios": 0, "note": "Claude-driven text turns through the live web API, 8 calls / 31 model calls (partial; continued next day); cost from logged llm_call tokens"}
+{"run": "manual-scripted-2026-12-15-cp6", "cost_usd": 0.2306, "scenarios": 0, "note": "Claude-driven text turns through the live web API after CP6, 7 calls / 55 model calls; cost from logged llm_call tokens"}

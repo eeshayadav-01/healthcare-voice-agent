@@ -77,16 +77,20 @@ _YES_PHRASE = (
     r"that works|that's great|sounds (?:good|great|right|perfect)|that sounds (?:good|great|right|perfect))"
 )
 # Naming the action ("cancel it") counts only for a read-back of that action,
-# so a yes can never fit one proposal and not another.
+# so a yes can never fit one proposal and not another. Likewise "that's me"
+# answers only an identity read-back.
 _ACTION_VERBS = {"book": "book", "cancel": "cancel", "reschedule": "move|reschedule|change", "register": "create|register"}
+_IDENTITY_PHRASE = r"(?:that|it|this) ?(?:'?s|is) me"
 _COURTESY = r"(?:\s(?:please|thanks|thank you|thank you so much|thanks so much))?"
 
 
 def _yes_pattern(action: str | None) -> re.Pattern[str]:
-    phrase = _YES_PHRASE
-    verbs = _ACTION_VERBS.get(action or "")
-    if verbs:
-        phrase = rf"(?:{_YES_PHRASE}|(?:go ahead and )?(?:{verbs}) (?:it|that|them))"
+    extra = []
+    if verbs := _ACTION_VERBS.get(action or ""):
+        extra.append(rf"(?:go ahead and )?(?:{verbs}) (?:it|that|them)")
+    if action in ("verify", "register"):
+        extra.append(_IDENTITY_PHRASE)
+    phrase = rf"(?:{'|'.join([_YES_PHRASE, *extra])})"
     return re.compile(rf"^(?:(?:um|uh|oh|ah|mm|hmm)\s)?{phrase}(?:\s{phrase})*{_COURTESY}$")
 
 
