@@ -8,6 +8,9 @@
 // returns `awaiting_confirmation`. Only when that reply has been fully spoken
 // (or rendered, with speech off) do we report it as delivered. An
 // interrupted read-back is reported as interrupted and cannot be confirmed.
+//
+// The server decides what is spoken (`speech`: one utterance per segment). What
+// counts as heard, and the timing arithmetic, live in voice.js.
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -114,25 +117,28 @@ function pickVoice() {
   return en[0] || null;
 }
 
-// Speak `text`; resolves "done" when fully spoken, "interrupted" if cancelled.
-// Long text is split into sentences (some browsers stop long utterances early).
-function speak(text) {
+// Speak the server's segments; resolves "done" when fully spoken, "interrupted"
+// if cancelled. `marks` gets the times of the first and last audio.
+function speak(parts, marks = {}) {
   return new Promise((resolve) => {
-    if (!$("speakReplies").checked || !synth) return resolve("done");
+    if (!$("speakReplies").checked || !synth || !parts.length) return resolve("done");
     stopListening();
     synth.cancel();
     const token = ++ui.speakToken;
-    const parts = text.match(/[^.!?]+[.!?]*/g) || [text];
     const voice = pickVoice();
     setPhase("speaking");
     parts.forEach((part, i) => {
-      const u = new SpeechSynthesisUtterance(part.trim());
+      const u = new SpeechSynthesisUtterance(part);
       if (voice) u.voice = voice;
       u.rate = 1.02;
       const finish = () => {
         if (token !== ui.speakToken) return resolve("interrupted");
-        if (i === parts.length - 1) resolve("done");
+        if (i === parts.length - 1) {
+          marks.audioEnd = performance.now();
+          resolve("done");
+        }
       };
+      if (i === 0) u.onstart = () => (marks.audioStart = performance.now());
       u.onend = finish;
       u.onerror = (e) => (e.error === "interrupted" || e.error === "canceled" ? resolve("interrupted") : finish());
       synth.speak(u);
@@ -161,22 +167,21 @@ function startListening() {
   rec.interimResults = true;
   rec.continuous = false;   // the browser's endpointing decides when the caller finished
   rec.maxAlternatives = 1;
-  let finalText = "";
+  const hearing = Voice.createHearing();
+  const marks = {};
+  let speechDetected = false;
 
+  rec.onspeechstart = () => (speechDetected = true);
+  rec.onspeechend = () => (marks.speechEnd = performance.now());
   rec.onresult = (e) => {
-    let interim = "";
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      const r = e.results[i];
-      if (r.isFinal) finalText += r[0].transcript;
-      else interim += r[0].transcript;
-    }
-    const shown = (finalText + " " + interim).trim();
+    const shown = hearing.onResult(e.results);
     if (shown) {
       if (!ui.interimEl) ui.interimEl = addMsg("user", shown, "interim");
       else ui.interimEl.textContent = shown;
     }
   };
   rec.onerror = (e) => {
+    hearing.onError(e.error);
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
       showWarn("Microphone access was blocked. Allow it in the browser, or use the text box.");
       $("handsFree").checked = false;
@@ -185,17 +190,22 @@ function startListening() {
   rec.onend = () => {
     if (ui.rec !== rec) return; // superseded
     ui.rec = null;
-    const text = finalText.trim();
+    marks.heard = performance.now();
+    const { text, recognition } = hearing.end();
     if (text) {
       ui.silentRestarts = 0;
       if (ui.interimEl) ui.interimEl.remove();
       ui.interimEl = null;
-      sendTurn(text, "voice");
+      sendTurn(text, "voice", marks, { recognition, speech_detected: speechDetected });
     } else if (ui.phase === "listening") {
       if (ui.interimEl) { ui.interimEl.remove(); ui.interimEl = null; }
+      // Speech that gave no words is worth knowing about; plain silence isn't.
+      if (speechDetected) reportTiming(ui.session, { recognition, speech_detected: true });
       // Silence: keep listening a few times in hands-free mode, then stand by.
-      if ($("handsFree").checked && ui.silentRestarts++ < 3) startListening();
-      else setPhase("idle", "Ready: press Talk or Space");
+      if ($("handsFree").checked && ui.silentRestarts++ < 3) {
+        startListening();
+        if (speechDetected && ui.phase === "listening") setPhase("listening", "Didn't catch that. Please say it again…");
+      } else setPhase("idle", speechDetected ? "Didn't catch that: press Talk or Space, or type" : "Ready: press Talk or Space");
     }
   };
   ui.rec = rec;
@@ -214,12 +224,19 @@ function stopListening() {
 
 // ------------------------------------------------------------------- turns
 
-async function sendTurn(text, source) {
+// Numbers and fixed labels only, never words. Losing a report doesn't matter.
+function reportTiming(session, body) {
+  if (session) api(`/api/sessions/${session}/timing`, body).catch(() => {});
+}
+
+async function sendTurn(text, source, marks = {}, heard = {}) {
   if (!ui.session || ui.phase === "thinking") return;
+  const session = ui.session;
   stopListening();
   addMsg("user", text, "", source === "voice" ? "voice" : "typed");
   setPhase("thinking");
   let res;
+  marks.sent = performance.now();
   try {
     res = await api(`/api/sessions/${ui.session}/turn`, { text, source });
   } catch (err) {
@@ -227,13 +244,17 @@ async function sendTurn(text, source) {
     setPhase("idle");
     return;
   }
+  marks.replied = performance.now();
   const cls = res.emergency ? "emergency" : res.degraded ? "degraded" : "";
   const meta = [`${res.latency_ms} ms`, res.emergency && `escalation: ${res.emergency}`, res.degraded && "fallback reply"]
     .filter(Boolean).join(" · ");
   const el = addMsg("agent", res.reply, cls, meta);
   renderState(res.state, res);
 
-  const outcome = await speak(res.reply);
+  const outcome = await speak(res.speech, marks);
+  const timings = Voice.timings(marks);
+  $("kvVoice").textContent = Voice.describeTimings(timings);
+  reportTiming(session, { ...heard, ...timings });
   if (res.awaiting_confirmation) {
     const path = outcome === "done" ? "delivered" : "interrupted";
     const r = await api(`/api/sessions/${ui.session}/${path}`, { operation_id: res.awaiting_confirmation }).catch(() => null);
@@ -266,8 +287,9 @@ async function startCall() {
   renderState({ verified_as: null, pending: null, backend_down: false });
   const text = s.greeting;
   addMsg("agent", text);
+  $("kvVoice").textContent = "–";
   setPhase("idle");
-  const outcome = await speak(text);
+  const outcome = await speak(s.speech);
   if ($("handsFree").checked || outcome === "interrupted") startListening();
   else setPhase("idle");
 }

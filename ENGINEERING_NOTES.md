@@ -1,7 +1,7 @@
 # Engineering Notes
 
 A running log of decisions, concepts, bugs and limitations. Entries are tagged
-with the checkpoint they came from (M1 = Milestone 1 backend; CP1–CP8 = the
+with the checkpoint they came from (M1 = Milestone 1 backend; CP1–CP9 = the
 later sprint). Status labels: **implemented** (code exists), **tested**
 (deterministic tests in `tests/`, no API calls), **measured** (numbers from a
 live run against the real model, with the run named), **planned**.
@@ -251,6 +251,11 @@ Christmas, and two key-reuse mutations hidden by the exact-match rule (a
 second attempt with a new key finds the record the first one made). Those
 tests now also check that the ledger holds one registration.
 
+**The same check for CP9** (427 tests; 28 changes, each applied alone by a
+script, then restored): every one fails at least one test. Two survived the
+first version: a rule that only capitals count as spelling (removed, it wasn't
+needed) and the failure step missing from the staff summary (test added).
+
 ### Who decides "the caller said yes"? (reworked in CP6)
 The code review of PR #1 found the V1 version too loose: any reply sent
 while a proposal was unconfirmed counted as its read-back, and a yes could
@@ -436,6 +441,45 @@ next closures with their dates from the clinic clock, so the model doesn't
 work out observed days itself. FAQ ties go to the earlier entry, so the
 holiday entry is listed before "hours" ("open on Christmas?" scores 2 for
 both).
+
+### Speech and latency (CP9, implemented and tested; not yet heard in Chrome)
+From the manual sessions of 2026-12-14 to 2026-12-16.
+
+- **Speech layer** (`speech.py`). The page split replies at every period, so
+  "a follow-up with Dr." was its own utterance and was read as "Drive"; the
+  hyphens in "N-O-A-H" made the spelling choppy (likely cause, judged by
+  ear). The server now returns `speech`, a list of utterances, next to
+  `reply`: "Dr." becomes "Doctor", text is split only at sentence ends, and
+  a spelled name is read "N, O, A, H" with a break after each name. The
+  transcript is unchanged. It is on the server because a phone transport
+  would need the same rules.
+- **Short words** (`web/static/voice.js`). The page kept only results Chrome
+  marked final. In the 2026-12-16 voice session a spoken "no" never reached
+  the server (48 s without a turn, then typed); a later one did. Interim
+  text is now used when nothing final came, including words after the last
+  final result ("yes" + "but not Tuesday"), since dropping those could turn
+  a correction into a yes. After a recognition error other than silence,
+  interim text is not used: it may be cut mid-sentence. *Trade-off:* an
+  interim "yes" can now confirm a change, and interim text is less reliable
+  than final text; the caller still heard the full read-back first.
+- **Client timings.** The page measures end of speech to text, request,
+  first audio and playback, shows the total as "Voice delay", and posts it
+  to `/api/sessions/{id}/timing`. The endpoint accepts bounded numbers and
+  fixed labels only, so no words can be logged. "End of speech" is when
+  Chrome reports it, so Chrome's own detection delay is not included.
+- **Handoffs.** The slow turns (4.8-9.1 s) were three model calls, one of
+  them writing a long staff summary. `steps_attempted` is now built from the
+  session's tool outcomes (also more trustworthy than the model's account),
+  the other two fields ask for one short sentence, and after a recorded
+  handoff the app speaks the closing, starting with anything the caller must
+  hear from that turn. Exception: if the model looked something up in the
+  same turn ("what are your hours, and I want a person"), it writes the
+  closing, or the answer would be lost.
+- **Fewer words.** `find_slots` returns three slots, the most the prompt
+  lets the agent offer (it returned five). The prompt asks for one short
+  sentence after a completed change, and for "leave everything as it is?"
+  when the caller says a bare "no" to "which one?" (in the voice session it
+  asked "which one" three times). Prompt-level, so not guaranteed.
 
 ### Privacy and minimising what the LLM sees
 - The LLM never sees `patient_id`. Verification returns only
@@ -666,8 +710,10 @@ integrity.
   and HTTP level; the browser side is manual).
 - **Demo controls:** a text fallback, a debug panel (tool calls, latency,
   state) and an outage switch that makes the backend transport fail.
-- Voice behaviour in Chrome is tested by hand by the project owner; no
-  automated browser tests exist.
+- The page's pure logic (what counts as heard, timings) is in `voice.js` and
+  tested with Node's test runner through pytest (since CP9). The rest of the
+  page, and how it sounds, is tested by hand in Chrome by the project owner;
+  for CP9 the page was also driven once in headless Chrome with fake speech.
 
 ---
 
@@ -702,7 +748,8 @@ integrity.
   before CP8) are left as they are.
 - **Not a phone system.** Browser STT/TTS only, Chrome-specific, no
   telephony, no streaming partial transcripts, no VAD barge-in.
-  End-to-end voice latency was not measured; the numbers in §7 are
+  End-to-end voice latency has not been measured yet (the page records it
+  since CP9); the numbers in §7 are
   text-in to text-out inside the engine.
 - **Live evaluation is small.** 15 scripted scenarios, a handful of runs,
   one model and effort setting, one fixed date. Pass rates are not
@@ -778,81 +825,27 @@ integrity.
 
 ---
 
-## 11. Planned work (not started)
+## 11. Planned work
 
-### CP9: speech and latency (design proposed 2026-12-16, awaiting approval)
-Root causes, from the code and the logs of the four manual sessions
-(2026-12-14 to 2026-12-16):
-
-1. **"Dr." is spoken as "Drive"** (manual test issue 1). `app.js` splits a
-   reply at every `.`, `!` or `?` and speaks each piece as its own utterance,
-   so "…with Dr." ends an utterance and Chrome reads a phrase-final "Dr." as
-   "Drive". The same split breaks decimals ("2.5"). *Plan:* a server-side
-   speech layer (`clinic_agent/speech.py`) that splits only at real
-   sentence ends (not after Dr/Mr/Mrs/Ms/St or inside numbers), says
-   "Doctor" for "Dr.", and reads CP8's spelled names ("A-N-A") as "A, N, A".
-   The web response gets a `speech` list of segments the browser speaks as
-   given; the transcript still shows "Dr.". On the server because a phone
-   transport would need the same rules, and it is testable with pytest.
-2. **A spoken "no" can be lost.** `app.js` keeps only final recognition
-   results, and `rec.onend` treats an empty final text as silence, so a
-   recognition that ends with only an interim result (typical for short
-   words) is dropped; in hands-free mode the client just listens again.
-   *Plan:* remember the latest interim text and send it when no final result
-   came. Likely cause, not confirmed: needs a microphone test in Chrome.
-3. **Short-utterance delay: not measured.** The browser shows only the
-   server's `latency_ms`; the time from "caller stops talking" to "agent
-   starts speaking" has never been measured (see §9). *Plan:* the client
-   records end of speech, final transcript, request sent, reply received,
-   first and last audio; shows them in the side panel and posts them to a
-   new `/api/sessions/{id}/timing` endpoint that logs numbers only, never
-   words. Any change to endpointing waits for those measurements.
-4. **Too many options.** `find_slots` asks the backend for 5 slots while the
-   prompt says to offer at most three. *Plan:* ask for 3; `total_available`
-   still tells the model there are more.
-5. **Repetition.** Across all logged transcripts, the main repetition is the
-   confirmation after a yes restating the whole read-back the caller just
-   heard ("You're booked for a follow-up with Dr. James Okafor on Monday,
-   December 21 at 9:30 AM"), several seconds of speech each time. *Plan
-   (prompt only):* confirm a completed change in one short sentence; and,
-   from the CP7 check ("I'll see you Monday"), say the assistant must not
-   speak as if it will see the caller.
-6. **Slow handoff turns (4.8–9.1 s).** Measured over the four sessions: the
-   model call that writes `transfer_to_staff` produces a median of 280
-   output tokens (max 427, n=11), about 2.8 s, against about 1.4 s for the
-   other tools, because the model composes the staff summary
-   (`steps_attempted` up to 20 items, plus `caller_intent` and
-   `outstanding_issue`). After the handoff is recorded, a third model call
-   writes the closing. *Plan:* drop `steps_attempted` from the tool and build
-   it from the session's own tool outcomes; cap the other two fields to one
-   short sentence; after a recorded handoff, end the turn with the app's
-   fixed closing instead of a model call.
-
-Decisions still open:
-1. speech layer on the server, returning segments (recommended), or in the
-   browser JavaScript?
-2. spelled letters spoken as "A, N, A" (recommended; some voices read a lone
-   "A" as "uh", so it needs checking by ear)?
-3. app-written closing after a recorded handoff (recommended), or keep the
-   model's?
-4. optional: a 14-day date list in the system prompt. `find_slots` and
-   `register_patient` calls produce about 140–160 output tokens (medians),
-   apparently from working out dates. Prompt-only; measurable only live.
-
-Testing plan: pytest for the speech layer, slot limit, handoff summary and
-closing, and the timing endpoint; the browser's pure functions
-(end-of-recognition handling, timing) moved into a small module tested with
-Node's built-in test runner (Node 20 is installed; no new dependencies),
-run from a pytest wrapper so one command still runs everything; the usual
-mutation check. Needs the project owner in Chrome: how "Doctor" and the
-spelled letters sound, whether a short "no" gets through, and end-to-end
-timings. An optional text-only live check of handoff latency would cost
-about $0.05–0.10.
-
-Also seen in the CP8 live check, not yet assigned: one turn with two
-`find_slots` searches took 6.1 s; after an exact re-registration the agent
-offered "a new patient appointment"; a handoff offer one turn after "no
-appointments found" doesn't repeat why.
+### CP9: left to check or decide
+- **By ear, in Chrome:** how "Doctor" and the spelled letters sound (some
+  voices read a lone "A" as "uh").
+- **Whether a short "no" now gets through,** and which case it was: the
+  `client_timing` log line says `interim` (the text the old code dropped) or
+  `empty` with `speech_detected` (Chrome heard speech and gave no words,
+  which this fix can't recover).
+- **End-to-end timings.** Nothing about endpointing changes before those
+  numbers exist.
+- **Prompt changes not yet run live:** short confirmations, a bare "no" to
+  "which one?", never "I'll see you". Handoff latency after CP9 is not
+  measured either.
+- Not done, by decision: a 14-day date list in the prompt (`find_slots` and
+  `register_patient` calls write about 140-160 output tokens, apparently
+  working out dates).
+- Seen in the CP8 live check, not assigned: one turn with two `find_slots`
+  searches took 6.1 s; after an exact re-registration the agent offered "a
+  new patient appointment"; a handoff offer one turn after "no appointments
+  found" doesn't repeat why.
 
 ### CP10: final evaluation
 Full live eval (`evals/live_e2e.py`) and a manual retest in Chrome; compare

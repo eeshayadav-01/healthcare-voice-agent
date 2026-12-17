@@ -383,6 +383,14 @@ async def test_transfer_reason_is_validated(executor):
 # ----------------------------------------------------------- slots and faq
 
 
+async def test_find_slots_returns_no_more_than_the_agent_may_offer(executor):
+    # The prompt allows three options at once; five came back, and the model had to choose (CP9).
+    r = await executor.execute(
+        "find_slots", {"visit_type": "follow_up", "start_date": str(REF_DATE), "end_date": str(SEARCH_END)}
+    )
+    assert len(r["slots"]) == 3 and r["total_available"] > 3
+
+
 async def test_find_slots_ambiguous_provider(executor):
     result = await executor.execute(
         "find_slots",

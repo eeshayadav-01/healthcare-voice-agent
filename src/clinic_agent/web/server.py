@@ -20,13 +20,13 @@ import asyncio
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from clinic_agent.agent.engine import ConversationEngine
 from clinic_agent.agent.factory import build_engine, build_provider
@@ -37,6 +37,7 @@ from clinic_agent.backend.seed import reset_database
 from clinic_agent.clock import Clock, SystemClock, clinic_today
 from clinic_agent.config import FAQ_PATH, Settings, load_settings
 from clinic_agent.observability import configure_logging, emit
+from clinic_agent.speech import speech_segments
 from clinic_agent.tools.client import ClinicClient
 from clinic_agent.tools.faq import FaqKnowledgeBase
 
@@ -93,6 +94,23 @@ class TurnIn(BaseModel):
 
 class OperationIn(BaseModel):
     operation_id: str | None = Field(default=None, max_length=64)
+
+
+Millis = Annotated[int, Field(ge=0, le=600_000)]
+
+
+class TimingIn(BaseModel):
+    """What the browser measured for one turn (CP9): numbers and fixed labels, never words."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    recognition: Literal["final", "interim", "empty", "error"] | None = None
+    speech_detected: bool | None = None
+    endpointing_ms: Millis | None = None  # end of speech -> text
+    request_ms: Millis | None = None  # turn sent -> reply received
+    speech_start_ms: Millis | None = None  # reply received -> first audio
+    response_gap_ms: Millis | None = None  # end of speech -> first audio
+    playback_ms: Millis | None = None  # first -> last audio
 
 
 class FaultsIn(BaseModel):
@@ -171,14 +189,16 @@ def create_web_app(
         engine = build_engine(provider, client, faq, clock)
         sessions[engine.session_id] = Session(engine, client, faults)
         emit(engine.session_id, "session_started", mode=provider.mode, model=provider.model)
-        return {"session_id": engine.session_id, "greeting": engine.greeting, "mode": provider.mode, "model": provider.model}
+        return {"session_id": engine.session_id, "greeting": engine.greeting,
+                "speech": speech_segments(engine.greeting), "mode": provider.mode, "model": provider.model}
 
     @app.post("/api/sessions/{session_id}/turn")
     async def turn(session_id: str, body: TurnIn) -> dict:
         s = get(session_id)
         async with s.lock:  # one turn at a time per call
             result = await s.engine.handle(body.text)
-        return {**asdict(result), "state": snapshot(s)}
+        # `reply` is the transcript; `speech` is what a voice client says.
+        return {**asdict(result), "speech": speech_segments(result.reply), "state": snapshot(s)}
 
     @app.post("/api/sessions/{session_id}/delivered")
     def delivered(session_id: str, body: OperationIn) -> dict:
@@ -191,6 +211,12 @@ def create_web_app(
         s = get(session_id)
         s.engine.mark_interrupted(body.operation_id)
         return {"ok": True, "state": snapshot(s)}
+
+    @app.post("/api/sessions/{session_id}/timing")
+    def timing(session_id: str, body: TimingIn) -> dict:
+        get(session_id)
+        emit(session_id, "client_timing", **body.model_dump(exclude_none=True))
+        return {"ok": True}
 
     @app.post("/api/sessions/{session_id}/faults")
     def faults(session_id: str, body: FaultsIn) -> dict:

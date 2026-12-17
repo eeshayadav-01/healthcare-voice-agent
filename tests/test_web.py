@@ -1,5 +1,8 @@
 """Web session API (transport layer) with a scripted LLM."""
 
+import json
+import logging
+
 import httpx
 import pytest
 
@@ -38,7 +41,10 @@ async def start(web):
 
 async def test_index_and_config(web):
     assert "Sunrise Family Clinic" in (await web.get("/")).text
-    assert (await web.get("/static/app.js")).status_code == 200
+    page = (await web.get("/")).text
+    assert page.index("/static/voice.js") < page.index("/static/app.js")  # app.js uses it
+    for name in ("voice.js", "app.js"):
+        assert (await web.get(f"/static/{name}")).status_code == 200
     assert (await web.get("/api/config")).json()["mode"] == "scripted"
 
 
@@ -165,3 +171,56 @@ async def test_fault_modes_for_manual_outage_testing(web, script, service, conn)
     assert bad.status_code == 422
     r = (await web.post(f"/api/sessions/{sid}/faults", json={"backend_down": False})).json()
     assert not r["state"]["backend_down"] and r["state"]["fault_mode"] == "down"
+
+
+# ------------------------------------------------------------------- CP9
+
+
+async def test_replies_carry_the_segments_to_speak(web, script):
+    started = (await web.post("/api/sessions")).json()
+    assert " ".join(started["speech"]) == started["greeting"]
+    script += ["You're seeing Dr. Patel at 9 AM. Anything else?"]
+    r = await turn(web, started["session_id"], "who am I seeing?")
+    assert r["reply"] == "You're seeing Dr. Patel at 9 AM. Anything else?"  # the transcript keeps "Dr."
+    assert r["speech"] == ["You're seeing Doctor Patel at 9 AM.", "Anything else?"]
+
+
+TIMING = {
+    "recognition": "interim", "speech_detected": True, "endpointing_ms": 640, "request_ms": 1210,
+    "speech_start_ms": 85, "response_gap_ms": 1935, "playback_ms": 4200,
+}
+
+
+async def test_timing_report_is_logged_as_numbers_and_changes_nothing(web):
+    lines: list[str] = []
+    handler = logging.Handler()
+    handler.emit = lambda record: lines.append(record.getMessage())
+    sid = await start(web)
+    before = (await web.get(f"/api/sessions/{sid}/state")).json()
+    logging.getLogger("clinic.events").addHandler(handler)
+    try:
+        r = await web.post(f"/api/sessions/{sid}/timing", json=TIMING)
+    finally:
+        logging.getLogger("clinic.events").removeHandler(handler)
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    logged = [json.loads(m) for m in lines if '"client_timing"' in m]
+    assert logged == [{"event": "client_timing", "session_id": sid, **TIMING}]
+    assert (await web.get(f"/api/sessions/{sid}/state")).json() == before
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"text": "my name is Maria"},  # words are never accepted here
+        {"recognition": "Maria Garcia"},
+        {"request_ms": -1},
+        {"request_ms": 10_000_000},
+    ],
+)
+async def test_timing_report_accepts_only_known_numbers(web, body):
+    sid = await start(web)
+    assert (await web.post(f"/api/sessions/{sid}/timing", json=body)).status_code == 422
+
+
+async def test_timing_report_needs_a_session(web):
+    assert (await web.post("/api/sessions/nope/timing", json=TIMING)).status_code == 404

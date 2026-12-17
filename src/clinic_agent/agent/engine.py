@@ -16,7 +16,10 @@ Per turn:
 
 Since CP7 the app, not the model, also speaks the emergency script when the
 model calls `report_emergency`, and a call that ends with a recorded handoff
-never ends on a question: such a reply is replaced by a fixed closing. If the
+never ends on a question. Since CP9 the app also speaks that closing itself,
+which saves a model call; the model writes it only when it looked something up
+in the same turn, so the answer isn't lost, and a closing that asks a question
+is replaced by the fixed one. If the
 turn deadline cuts off a commit already sent, the caller is told the outcome
 is unknown (it may have been written), never that nothing happened.
 
@@ -55,6 +58,9 @@ SORRY_HANDOFF = (
     "staff, and they will follow up with you. Goodbye."
 )
 AFTER_TRANSFER = "Your request has been passed to our front desk staff, and they will follow up with you. Goodbye."
+# Tools whose result the caller is waiting to hear: after one of these, the
+# model writes the closing of a handoff turn itself.
+ANSWER_TOOLS = {"lookup_faq", "list_providers", "find_slots", "get_appointments"}
 EMPTY_INPUT = "Sorry, I didn't catch that. Could you say it again?"
 # Tool results for a turn cut short (review finding 8: a commit may have landed).
 INTERRUPTED_UNKNOWN = (
@@ -244,6 +250,12 @@ class ConversationEngine:
                 self.history.append({"role": "assistant", "content": script})
                 return script
 
+            # A recorded handoff ends the call with the app's closing (CP9).
+            if self.state.transferred and not any(c["ok"] and c["tool"] in ANSWER_TOOLS for c in calls):
+                closing = " ".join([*self.state.notes_for_caller, AFTER_TRANSFER])
+                self.history.append({"role": "assistant", "content": closing})
+                return closing
+
             # A new proposal ends the turn: the caller hears the read-back built
             # from validated data, so what they confirm is exactly what executes.
             read_back = self._new_proposal()
@@ -334,8 +346,8 @@ class ConversationEngine:
         res = await self.executor.record_handoff(
             reason="repeated_failure",
             caller_intent="unknown (assistant unavailable)",
-            steps_attempted=[f"llm_failure:{kind}"],
             outstanding_issue="The automated assistant failed repeatedly; please call the patient back.",
+            extra_steps=(f"llm_failure: {kind}",),
         )
         if not res.get("ok"):
             # Even the handoff failed: still end the call, the caller has been told to expect follow-up.

@@ -19,7 +19,7 @@ immediate 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 393, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 427, no API key and no network (`uv run pytest`) |
 | Live end-to-end scenarios | 15 against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
 
@@ -102,8 +102,8 @@ uv run uvicorn --factory clinic_agent.web.server:create_web_app --port 8080
 ```
 
 Talk with the mic button (or Space), interrupt with the Interrupt button
-or Esc, or type instead. The side panel shows tool calls, latency and
-session state, and has a switch that simulates a clinic-system outage and a
+or Esc, or type instead. The side panel shows tool calls, latency, voice
+delay and session state, and has a switch that simulates a clinic-system outage and a
 button that resets the demo data. The session API's `/faults` endpoint also
 takes `"mode": "lose_response"` (the backend writes, then the response is
 lost) or `"slow"` (no answer before the 5 s timeout).
@@ -152,7 +152,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 393 deterministic tests, no API calls
+uv run pytest                          # 427 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 15 live scenarios (costs money; logs spend)
 ```
 
@@ -160,7 +160,8 @@ The deterministic suite covers the backend (including concurrent double-
 booking attempts and a forced failure in the middle of a reschedule), the
 executor's safety rules, and the engine driven by a scripted "model" that
 makes mistakes on purpose (confirming too early, confirming twice, timing
-out).
+out). The browser's own voice logic is tested with Node's built-in runner,
+called from pytest (skipped if Node isn't installed).
 
 The live suite drives the real model through booking, rescheduling,
 cancelling, the two Maria Garcias, Catherine/Katherine, Patel/Patil, a slot
@@ -210,7 +211,7 @@ The full list is in [ENGINEERING_NOTES.md §9](ENGINEERING_NOTES.md). The main o
 
 - Simulated identity check (name + DOB), not authentication.
 - Browser speech only (Chrome), half-duplex, no telephony; end-to-end
-  voice latency is not measured.
+  voice latency is recorded by the page but not yet measured.
 - Small live evaluation: 15 scripted scenarios with a cooperative scripted
   caller, a few runs, and one model/effort setting.
 - Emergency detection is keyword-based with the model as backstop (it can
@@ -223,6 +224,7 @@ The full list is in [ENGINEERING_NOTES.md §9](ENGINEERING_NOTES.md). The main o
 src/clinic_agent/
   agent/       engine.py (turn loop), llm.py (Claude + test providers),
                guardrails.py (emergency, explicit yes, spelling), prompt.py, state.py
+  speech.py    reply text -> what is spoken ("Dr." -> "Doctor", spelled names)
   tools/       executor.py (session-aware tool layer), client.py (HTTP), faq.py
   backend/     FastAPI + SQLite mock practice system, deterministic seed
   web/         session API + static browser voice UI

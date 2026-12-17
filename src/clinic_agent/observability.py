@@ -22,6 +22,8 @@ _ALLOWED_KEYS = {
     "session_id", "event", "tool", "ok", "code", "latency_ms", "arg_keys", "round", "mode", "model",
     "stop_reason", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "served_by", "error_type", "operation_id",
     "kind", "reason", "rounds", "tool_calls", "degraded", "emergency_category", "affirmed", "count", "source",
+    # Client timings (CP9): numbers and fixed labels reported by the browser.
+    "recognition", "speech_detected", "endpointing_ms", "request_ms", "speech_start_ms", "response_gap_ms", "playback_ms",
 }
 
 

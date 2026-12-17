@@ -153,9 +153,12 @@ class ReportEmergencyInput(_Input):
 
 class TransferInput(_Input):
     reason: TransferReason
-    caller_intent: str = Field(min_length=1, max_length=300)
-    steps_attempted: list[str] = Field(default_factory=list, max_length=20)
-    outstanding_issue: str = Field(min_length=1, max_length=500)
+    # Short on purpose (CP9): writing this summary was most of a slow handoff
+    # turn. What was tried comes from the session, not from the model.
+    caller_intent: str = Field(min_length=1, max_length=300, description="One short sentence.")
+    outstanding_issue: str = Field(
+        min_length=1, max_length=500, description="One short sentence. Don't list what was tried: the system adds it."
+    )
 
 
 # ------------------------------------------------------------------- helpers
@@ -335,6 +338,10 @@ def _spelled(*names: str) -> str:
     return ", ".join("-".join(word.upper()) for name in names for word in name_words(name))
 
 
+MAX_SLOTS_OFFERED = 3  # as many as the prompt lets the agent offer at once
+MAX_HANDOFF_STEPS = 20
+
+
 class ToolExecutor:
     def __init__(self, client: ClinicClient, state: SessionState, faq: FaqKnowledgeBase, clock: Clock) -> None:
         self.client = client
@@ -365,6 +372,7 @@ class ToolExecutor:
         if name not in self._tools:
             return error(ErrorCode.VALIDATION_ERROR, f"Unknown tool: {name}")
         model, handler = self._tools[name]
+        kind = self.state.pending.kind if name == "confirm_operation" and self.state.pending else None
         try:
             parsed = model.model_validate(args or {})
         except ValidationError as exc:
@@ -374,7 +382,10 @@ class ToolExecutor:
             result = await handler(parsed)
         result = self._track_outage(name, result)
         self._note_for_caller(name, result)
-        self.state.log("tool_result", tool=name, ok=result.get("ok"), code=(result.get("error") or {}).get("code"))
+        self.state.log(
+            "tool_result", tool=name, ok=result.get("ok"), code=(result.get("error") or {}).get("code"),
+            kind=kind, status=result.get("status"),
+        )
         return result
 
     def _track_outage(self, name: str, result: dict) -> dict:
@@ -590,7 +601,8 @@ class ToolExecutor:
         if inp.end_date < clinic_today(self.clock):
             return error(ErrorCode.VALIDATION_ERROR, "That date range is in the past.")
         res = await self.client.find_slots(
-            start_date=inp.start_date, end_date=inp.end_date, provider_id=provider_id, part_of_day=inp.part_of_day
+            start_date=inp.start_date, end_date=inp.end_date, provider_id=provider_id, part_of_day=inp.part_of_day,
+            limit=MAX_SLOTS_OFFERED,
         )
         if not res.ok:
             return from_backend(res)
@@ -887,7 +899,6 @@ class ToolExecutor:
         details = {
             "reason": inp.reason,
             "caller_intent": inp.caller_intent,
-            "steps_attempted": inp.steps_attempted,
             "outstanding_issue": inp.outstanding_issue,
         }
         # The model's stated reason grants nothing: only the caller's own
@@ -902,8 +913,22 @@ class ToolExecutor:
         self.state.take_pending()
         return await self.record_handoff(**op.handoff)
 
+    def _steps_attempted(self) -> list[str]:
+        """What was tried in this call, for staff, from the session's own tool outcomes."""
+        steps: list[list] = []
+        for e in self.state.events:
+            if e["event"] != "tool_result" or e["tool"] == "transfer_to_staff" or e["kind"] == "handoff":
+                continue
+            outcome = e["code"] or ("read back" if e["status"] == "awaiting_confirmation" else "ok")
+            step = f"{e['tool']}{f' ({e["kind"]})' if e['kind'] else ''}: {outcome}"
+            if steps and steps[-1][0] == step:
+                steps[-1][1] += 1
+            else:
+                steps.append([step, 1])
+        return [step if n == 1 else f"{step} ({n} times)" for step, n in steps[-MAX_HANDOFF_STEPS:]]
+
     async def record_handoff(
-        self, *, reason: str, caller_intent: str, steps_attempted: list[str], outstanding_issue: str
+        self, *, reason: str, caller_intent: str, outstanding_issue: str, extra_steps: tuple[str, ...] = ()
     ) -> dict:
         """Record the handoff and end the session. Callers of this method have
         established consent (or, for the engine's failure handoff, that the
@@ -911,9 +936,9 @@ class ToolExecutor:
         summary = {
             "reason": reason,
             "caller_intent": caller_intent,
-            "steps_attempted": steps_attempted,
             "outstanding_issue": outstanding_issue,
             # Taken from trusted session state, not from LLM arguments.
+            "steps_attempted": [*self._steps_attempted(), *extra_steps],
             "verified_patient_id": self.state.verified_patient_id,
             "failed_steps": dict(self.state.failures),
         }

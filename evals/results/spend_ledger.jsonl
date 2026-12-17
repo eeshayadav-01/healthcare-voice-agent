@@ -15,3 +15,4 @@
 {"run": "manual-scripted-2026-12-15-cp6", "cost_usd": 0.2306, "scenarios": 0, "note": "Claude-driven text turns through the live web API after CP6, 7 calls / 55 model calls; cost from logged llm_call tokens"}
 {"run": "manual-scripted-2026-12-15-cp7", "cost_usd": 0.1855, "scenarios": 0, "note": "Claude-driven text turns through the live web API after CP7, 6 calls / 43 model calls; cost from logged llm_call tokens"}
 {"run": "manual-scripted-2026-12-16-cp8", "cost_usd": 0.2106, "scenarios": 0, "note": "Claude-driven text turns through the live web API after CP8, 7 calls / 44 model calls; cost from logged llm_call tokens"}
+{"run": "manual-voice-2026-12-16-cp8", "cost_usd": 0.067, "scenarios": 0, "note": "Voice calls by the project owner in Chrome after CP8, 2 calls / 16 model calls; cost from logged llm_call tokens"}

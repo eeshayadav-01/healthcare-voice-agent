@@ -7,15 +7,18 @@ only when the caller asked for a person (this turn or the one before), or
 said yes to the app's own offer; and a call never ends on a question.
 """
 
+import json
+
 import pytest
 
 from clinic_agent.agent import guardrails
-from clinic_agent.agent.engine import AFTER_TRANSFER
+from clinic_agent.agent.engine import AFTER_TRANSFER, ConversationEngine
+from clinic_agent.agent.llm import LLMUnavailable, ScriptedProvider
 
 from clinic_agent.tools.executor import HANDOFF_OFFER
 
 from .conftest import FaultyTransport, confirm, make_executor, verify
-from .test_engine import make_engine
+from .test_engine import assert_history_valid, make_engine
 from .test_executor import code, propose_booking
 from .test_outages import asgi
 
@@ -24,7 +27,6 @@ pytestmark = pytest.mark.anyio
 TRANSFER = {
     "reason": "repeated_failure",
     "caller_intent": "Check an upcoming appointment",
-    "steps_attempted": ["verification failed twice"],
     "outstanding_issue": "Caller could not be verified",
 }
 REQUESTED = {**TRANSFER, "reason": "caller_requested", "outstanding_issue": "Caller asked for a person"}
@@ -233,6 +235,56 @@ async def test_reasons_are_not_repeated(executor):
     assert read_back.count("verify your identity") == 1
 
 
+# --------------------------------------- the summary for staff (CP9)
+
+
+def summary(conn) -> dict:
+    return json.loads(conn.execute("SELECT summary_json FROM handoffs").fetchone()["summary_json"])
+
+
+async def test_staff_see_the_steps_the_session_recorded(executor, conn):
+    await verify(executor, BAD_ID)
+    await verify(executor, BAD_ID)
+    offer = await executor.execute("transfer_to_staff", TRANSFER)
+    await confirm(executor, offer["operation_id"])
+    assert summary(conn)["steps_attempted"] == [
+        "verify_patient: read back",
+        "confirm_operation (verify): IDENTITY_VERIFICATION_FAILED",
+        "verify_patient: read back",
+        "confirm_operation (verify): IDENTITY_VERIFICATION_FAILED",
+    ]
+
+
+async def test_repeated_steps_are_counted_and_the_list_is_bounded(executor, conn):
+    for _ in range(3):
+        await executor.execute("list_providers", {})
+    executor.state.note_handoff_request()
+    await executor.execute("transfer_to_staff", REQUESTED)
+    assert summary(conn)["steps_attempted"] == ["list_providers: ok (3 times)"]
+
+
+async def test_only_the_latest_steps_are_kept(executor, conn):
+    for _ in range(15):
+        await executor.execute("list_providers", {})
+        await executor.execute("get_appointments", {})
+    executor.state.note_handoff_request()
+    await executor.execute("transfer_to_staff", REQUESTED)
+    steps = summary(conn)["steps_attempted"]
+    assert len(steps) == 20 and steps[-1] == "get_appointments: NOT_VERIFIED"
+
+
+async def test_staff_see_that_the_assistant_itself_failed(app, faq, clock, conn):
+    engine, _ = make_engine(app, faq, clock, [LLMUnavailable("timeout"), LLMUnavailable("http_529")])
+    await engine.handle("hello")
+    assert (await engine.handle("hello?")).ended
+    assert summary(conn)["steps_attempted"] == ["llm_failure: http_529"]
+
+
+async def test_the_model_no_longer_writes_the_steps(executor):
+    result = await executor.execute("transfer_to_staff", {**TRANSFER, "steps_attempted": ["made up"]})
+    assert code(result) == "VALIDATION_ERROR"
+
+
 # --------------------------------------------------------------- engine
 
 
@@ -282,7 +334,7 @@ async def test_request_then_one_question_then_recorded(app, faq, clock, conn):
 
 async def test_the_call_never_ends_on_a_question(app, faq, clock, conn):
     engine, _ = make_engine(app, faq, clock, [
-        [("transfer_to_staff", REQUESTED)],
+        [("lookup_faq", {"question": "What are your hours?"}), ("transfer_to_staff", REQUESTED)],
         "I've passed your request to the front desk. What day or time works best for a callback?",
     ])
     res = await engine.handle("let me talk to a real person")
@@ -290,15 +342,44 @@ async def test_the_call_never_ends_on_a_question(app, faq, clock, conn):
     assert res.reply == AFTER_TRANSFER and "?" not in res.reply
 
 
-async def test_a_closing_without_a_question_is_kept(app, faq, clock, conn):
-    closing = "I've passed your billing question to our front desk staff, and they will follow up. Goodbye."
-    engine, _ = make_engine(app, faq, clock, [[("transfer_to_staff", REQUESTED)], closing])
+async def test_a_recorded_handoff_ends_the_turn_with_the_apps_closing(app, faq, clock, conn):
+    # CP9: the closing used to cost another model call, on the slowest turns of the call.
+    engine, provider = make_engine(app, faq, clock, [[("transfer_to_staff", REQUESTED)], "not needed"])
     res = await engine.handle("I want to speak with someone at the front desk")
+    assert res.ended and handoffs(conn) == 1 and res.reply == AFTER_TRANSFER
+    assert provider.script == ["not needed"]  # no second model call
+    assert_history_valid(engine.history)
+    assert engine.history[-1] == {"role": "assistant", "content": AFTER_TRANSFER}
+
+
+async def test_the_closing_says_what_happened_earlier_in_the_turn(app, faq, clock, conn, service):
+    ex = make_executor(app, faq, clock)
+    op = await propose_booking(ex, service)
+    provider = ScriptedProvider([
+        [("confirm_operation", {"operation_id": op["operation_id"]}), ("transfer_to_staff", REQUESTED)],
+    ])
+    engine = ConversationEngine(provider, ex)
+    engine.mark_delivered(op["operation_id"])
+    engine.state.handoff_requested_turn = engine.state.turn  # they asked for a person just before
+    res = await engine.handle("yes")
+    assert res.ended and handoffs(conn) == 1
+    assert "is booked." in res.reply and res.reply.endswith(AFTER_TRANSFER) and res.reply.count("is booked.") == 1
+
+
+async def test_a_question_answered_in_the_same_turn_is_not_lost(app, faq, clock, conn):
+    # "What are your hours? And I want a person": the fixed closing would drop the answer.
+    closing = "We're open 8 to 5. I've passed your request to our front desk staff, and they will follow up. Goodbye."
+    engine, _ = make_engine(app, faq, clock, [
+        [("lookup_faq", {"question": "What are your hours?"}), ("transfer_to_staff", REQUESTED)], closing,
+    ])
+    res = await engine.handle("What are your hours? And I want to speak with someone at the front desk")
     assert res.ended and res.reply == closing
 
 
 async def test_a_degraded_turn_after_a_recorded_handoff_does_not_ask_a_question(app, faq, clock, conn):
     # Found in review: an empty reply after the handoff fell back to "Could you say that again?" and ended the call.
-    engine, _ = make_engine(app, faq, clock, [[("transfer_to_staff", REQUESTED)], ""])
+    engine, _ = make_engine(app, faq, clock, [
+        [("lookup_faq", {"question": "What are your hours?"}), ("transfer_to_staff", REQUESTED)], "",
+    ])
     res = await engine.handle("let me talk to a real person")
     assert res.ended and handoffs(conn) == 1 and "?" not in res.reply
