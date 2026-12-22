@@ -1,46 +1,113 @@
 // Pure voice logic, kept apart from the page (app.js) so it can be tested
-// with Node: tests/voice.test.mjs. No DOM, no browser APIs.
+// with Node: tests/voice.test.mjs. No DOM: sockets and audio are passed in.
 "use strict";
 
 const Voice = {
-  // What one recognition heard. Chrome can end a recognition without ever
-  // marking a short word ("no") as final, so the latest interim text is kept
-  // and used when no final result came.
-  createHearing() {
-    let finalText = "";
-    let interimText = "";
-    let failed = false;
-    const join = (a, b) => `${a} ${b}`.replace(/\s+/g, " ").trim();
+  SPEECH_RATE: 24000, // samples per second of the audio the server sends
+
+  // One spell of listening over an open(ing) WebSocket. Exactly one of onTurn,
+  // onStopped and onError is called, unless stop() came first. Words that were
+  // not a finished turn are only ever shown ("yes, but…" cut off is not "yes").
+  createListener(socket, { onPartial, onTurn, onStopped, onError }) {
+    let waiting = []; // audio recorded before the socket opened
+    let over = false;
+    const finish = (report, value) => {
+      if (over) return;
+      over = true;
+      waiting = [];
+      socket.close();
+      if (report) report(value);
+    };
+    socket.onopen = () => {
+      for (const chunk of waiting) socket.send(chunk);
+      waiting = null;
+    };
+    socket.onmessage = (e) => {
+      if (over) return;
+      const msg = JSON.parse(e.data);
+      if (msg.type === "partial") onPartial(msg.text);
+      else if (msg.type === "turn") finish(onTurn, msg);
+      else if (msg.type === "stopped") finish(onStopped, msg.reason);
+      else finish(onError);
+    };
+    socket.onclose = () => finish(onError);
     return {
-      // `results` holds every result so far. Returns the text to display.
-      onResult(results) {
-        let final = "";
-        let interim = "";
-        for (const r of Array.from(results)) {
-          if (r.isFinal) final = join(final, r[0].transcript);
-          else interim = join(interim, r[0].transcript);
-        }
-        if (final || interim) {
-          finalText = final;
-          interimText = interim;
-        }
-        return join(finalText, interimText);
+      send(chunk) {
+        if (over) return;
+        if (waiting) waiting.push(chunk);
+        else if (socket.readyState === 1) socket.send(chunk);
       },
-      // "no-speech" is silence. Anything else may have cut the caller off
-      // mid-sentence, so interim text is not trusted ("yes, but…" -> "yes").
-      onError(error) {
-        if (error !== "no-speech") failed = true;
-      },
-      end() {
-        if (failed && (interimText || !finalText)) return { text: "", recognition: "error" };
-        const text = join(finalText, interimText);
-        return { text, recognition: interimText ? "interim" : text ? "final" : "empty" };
-      },
+      stop: () => finish(),
     };
   },
 
-  // Marks are performance.now() times. "speechEnd" is when the browser decided
-  // the caller had stopped, so its own detection delay is not included.
+  // Plays one reply while it downloads. `done` resolves to "done" only once the
+  // last sound has been played, "interrupted" after stop(), or "failed" if the
+  // audio didn't all arrive. `marks` gets the times of the first and last sound.
+  speak(ctx, fetchAudio, marks = {}) {
+    const abort = new AbortController();
+    const playing = new Set();
+    let next = 0; // when the next chunk starts, on the context's clock
+    let downloaded = false;
+    let settle;
+    const done = new Promise((resolve) => (settle = resolve));
+    const end = (outcome) => {
+      settle(outcome); // only the first call counts
+      abort.abort();
+      for (const s of playing) s.stop();
+      playing.clear();
+    };
+    const finishIfPlayed = () => {
+      if (!downloaded || playing.size || abort.signal.aborted) return;
+      marks.audioEnd = performance.now();
+      end("done");
+    };
+    const play = (bytes) => {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const buffer = ctx.createBuffer(1, bytes.byteLength / 2, Voice.SPEECH_RATE);
+      const samples = buffer.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.onended = () => {
+        playing.delete(source);
+        finishIfPlayed();
+      };
+      if (marks.audioStart === undefined) marks.audioStart = performance.now();
+      if (next <= ctx.currentTime) next = ctx.currentTime + 0.02; // first chunk, or the download fell behind
+      source.start(next);
+      next += buffer.duration;
+      playing.add(source);
+    };
+    (async () => {
+      const res = await fetchAudio(abort.signal);
+      if (!res.ok) return end("failed");
+      const reader = res.body.getReader();
+      let left = new Uint8Array(0); // half a sample, if a chunk ended inside one
+      for (;;) {
+        const { done: last, value } = await reader.read();
+        if (abort.signal.aborted) return;
+        if (last) break;
+        const bytes = new Uint8Array(left.length + value.length);
+        bytes.set(left);
+        bytes.set(value, left.length);
+        const whole = bytes.length - (bytes.length % 2);
+        left = bytes.slice(whole);
+        if (whole) play(bytes.subarray(0, whole));
+      }
+      if (marks.audioStart === undefined) return end("failed");
+      downloaded = true;
+      finishIfPlayed();
+    })().catch(() => end("failed"));
+    return { done, signal: abort.signal, stop: () => end("interrupted") };
+  },
+
+  // What to tell the server about a read-back. Anything but "done" cancels it.
+  deliveryReport: (outcome) => (outcome === "done" ? "delivered" : "interrupted"),
+
+  // Marks are performance.now() times. "speechEnd" is the end of the last
+  // word according to Deepgram, so "hearing" includes the wait for more words.
   timings(marks) {
     const spans = {
       endpointing_ms: ["speechEnd", "heard"],

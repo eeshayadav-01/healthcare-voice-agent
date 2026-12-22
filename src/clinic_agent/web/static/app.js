@@ -1,21 +1,21 @@
-// Browser voice transport: Web Speech API recognition + synthesis.
+// Browser voice transport: microphone and playback. Speech recognition and the
+// agent's voice are Deepgram's, reached only through our server.
 //
-// Turn-taking is half-duplex: the microphone is never open while the agent
-// speaks, so the agent cannot hear (and transcribe) itself. The caller can
-// interrupt playback with the Interrupt button or Esc, which then starts listening.
+// Turn-taking is half-duplex: the microphone is muted and nothing is sent
+// while the agent speaks or thinks, so the agent cannot hear (and transcribe)
+// itself. The caller can interrupt playback with the Interrupt button or Esc,
+// which then starts listening.
 //
 // Read-backs: when a reply contains a proposed booking change, the server
-// returns `awaiting_confirmation`. Only when that reply has been fully spoken
-// (or rendered, with speech off) do we report it as delivered. An
-// interrupted read-back is reported as interrupted and cannot be confirmed.
+// returns `awaiting_confirmation`. Only when that reply has been fully played
+// (or rendered, with speech off) do we report it as delivered. An interrupted
+// or broken-off read-back is reported as interrupted and cannot be confirmed.
 //
-// The server decides what is spoken (`speech`: one utterance per segment). What
-// counts as heard, and the timing arithmetic, live in voice.js.
+// The server decides what is spoken and when the caller has finished. The
+// socket, playback and timing logic is in voice.js.
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const synth = window.speechSynthesis;
 
 const SCENARIOS = [
   "What are your hours, and do you take Aetna?",
@@ -31,10 +31,14 @@ const SCENARIOS = [
 const ui = {
   session: null,
   phase: "idle",         // idle | listening | thinking | speaking | ended
-  rec: null,
+  voice: false,          // the server has a Deepgram key
+  mic: null,             // { stream, ctx }: opened once per call, muted unless listening
+  listener: null,
   interimEl: null,
-  speakToken: 0,
-  silentRestarts: 0,
+  speech: null,          // the reply being played
+  speaker: null,         // AudioContext for playback
+  turn: 0,               // what comes after an old reply must not disturb a newer one
+  switchedOff: new Set(), // checkboxes turned off by a failure, back on at the next call
 };
 
 // ------------------------------------------------------------------ helpers
@@ -56,7 +60,7 @@ function setPhase(phase, text) {
     idle: "Ready", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking…", ended: "Call ended",
   }[phase];
   const live = ui.session && phase !== "ended";
-  $("micBtn").disabled = !live || !SR || phase === "thinking";
+  $("micBtn").disabled = !live || !ui.voice || phase === "thinking";
   $("micBtn").classList.toggle("recording", phase === "listening");
   $("micBtn").textContent = phase === "listening" ? "● Listening" : "🎙 Talk";
   $("stopBtn").disabled = !(phase === "speaking" || phase === "listening");
@@ -106,50 +110,35 @@ function renderState(state, result) {
 
 // ---------------------------------------------------------------- speaking
 
-function pickVoice() {
-  const voices = synth ? synth.getVoices() : [];
-  const en = voices.filter((v) => v.lang && v.lang.startsWith("en"));
-  const preferred = ["Samantha", "Google US English", "Microsoft Aria", "Microsoft Jenny", "Karen", "Daniel"];
-  for (const name of preferred) {
-    const v = en.find((x) => x.name.includes(name));
-    if (v) return v;
-  }
-  return en[0] || null;
+const VOICE_DOWN = "The agent's voice isn't available right now, so replies are shown as text. You can keep typing.";
+const HEARING_DOWN = "Speech recognition isn't available right now. You can keep typing, or press Talk to try again.";
+
+function switchOff(id) {
+  if ($(id).checked) ui.switchedOff.add(id);
+  $(id).checked = false;
 }
 
-// Speak the server's segments; resolves "done" when fully spoken, "interrupted"
-// if cancelled. `marks` gets the times of the first and last audio.
-function speak(parts, marks = {}) {
-  return new Promise((resolve) => {
-    if (!$("speakReplies").checked || !synth || !parts.length) return resolve("done");
-    stopListening();
-    synth.cancel();
-    const token = ++ui.speakToken;
-    const voice = pickVoice();
-    setPhase("speaking");
-    parts.forEach((part, i) => {
-      const u = new SpeechSynthesisUtterance(part);
-      if (voice) u.voice = voice;
-      u.rate = 1.02;
-      const finish = () => {
-        if (token !== ui.speakToken) return resolve("interrupted");
-        if (i === parts.length - 1) {
-          marks.audioEnd = performance.now();
-          resolve("done");
-        }
-      };
-      if (i === 0) u.onstart = () => (marks.audioStart = performance.now());
-      u.onend = finish;
-      u.onerror = (e) => (e.error === "interrupted" || e.error === "canceled" ? resolve("interrupted") : finish());
-      synth.speak(u);
-    });
-  });
+// Plays the agent's reply. Resolves to "done" (played to the end, or speech is
+// off), "interrupted" or "failed".
+async function speak(session, reply, marks = {}) {
+  if (!$("speakReplies").checked || !ui.voice || !reply.speech.length) return "done";
+  stopListening();
+  setPhase("speaking");
+  const url = `/api/sessions/${session}/speech/${reply.reply_id}`;
+  const speech = (ui.speech = Voice.speak(ui.speaker, (signal) => fetch(url, { signal }), marks));
+  const outcome = await speech.done;
+  if (ui.speech === speech) ui.speech = null;
+  if (outcome === "failed" && ui.session === session) {
+    // Text only from here on: a read-back that is shown can still be confirmed.
+    switchOff("speakReplies");
+    showWarn(VOICE_DOWN);
+  }
+  return outcome;
 }
 
 function interrupt() {
-  if (ui.phase === "speaking") {
-    ui.speakToken++; // invalidates the in-flight speak() promise
-    synth.cancel();
+  if (ui.speech) {
+    ui.speech.stop(); // whoever waits for speak() reports it, then starts listening
   } else if (ui.phase === "listening") {
     stopListening();
     setPhase("idle");
@@ -158,67 +147,101 @@ function interrupt() {
 
 // --------------------------------------------------------------- listening
 
-function startListening() {
-  if (!SR || !ui.session || ui.phase === "ended" || ui.phase === "thinking") return;
-  if (ui.phase === "speaking") interrupt();
-  stopListening();
-  const rec = new SR();
-  rec.lang = "en-US";
-  rec.interimResults = true;
-  rec.continuous = false;   // the browser's endpointing decides when the caller finished
-  rec.maxAlternatives = 1;
-  const hearing = Voice.createHearing();
-  const marks = {};
-  let speechDetected = false;
+// Opened once per call: opening it takes long enough to lose a quick "no".
+function openMic() {
+  if (ui.mic) return ui.mic;
+  const mic = { stream: null, ctx: null, closed: false };
+  mic.ready = (async () => {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    mic.stream = stream;
+    for (const t of stream.getTracks()) {
+      t.enabled = false;
+      t.onended = () => { // unplugged, or permission withdrawn
+        if (ui.mic !== mic) return;
+        closeMic();
+        if (ui.phase === "listening") hearingFailed("The microphone was disconnected. You can keep typing, or press Talk to try again.");
+      };
+    }
+    mic.ctx = new AudioContext({ sampleRate: 16000 });
+    await mic.ctx.audioWorklet.addModule(document.body.dataset.mic);
+    const node = new AudioWorkletNode(mic.ctx, "mic");
+    node.port.onmessage = (e) => ui.mic === mic && ui.listener && ui.listener.send(e.data);
+    mic.ctx.createMediaStreamSource(stream).connect(node);
+    await mic.ctx.resume();
+    if (mic.closed) release(mic); // the call ended while the browser was asking
+  })();
+  mic.ready.catch(() => { release(mic); if (ui.mic === mic) ui.mic = null; });
+  return (ui.mic = mic);
+}
 
-  rec.onspeechstart = () => (speechDetected = true);
-  rec.onspeechend = () => (marks.speechEnd = performance.now());
-  rec.onresult = (e) => {
-    const shown = hearing.onResult(e.results);
-    if (shown) {
-      if (!ui.interimEl) ui.interimEl = addMsg("user", shown, "interim");
-      else ui.interimEl.textContent = shown;
-    }
-  };
-  rec.onerror = (e) => {
-    hearing.onError(e.error);
-    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-      showWarn("Microphone access was blocked. Allow it in the browser, or use the text box.");
-      $("handsFree").checked = false;
-    }
-  };
-  rec.onend = () => {
-    if (ui.rec !== rec) return; // superseded
-    ui.rec = null;
-    marks.heard = performance.now();
-    const { text, recognition } = hearing.end();
-    if (text) {
-      ui.silentRestarts = 0;
-      if (ui.interimEl) ui.interimEl.remove();
-      ui.interimEl = null;
-      sendTurn(text, "voice", marks, { recognition, speech_detected: speechDetected });
-    } else if (ui.phase === "listening") {
-      if (ui.interimEl) { ui.interimEl.remove(); ui.interimEl = null; }
-      // Speech that gave no words is worth knowing about; plain silence isn't.
-      if (speechDetected) reportTiming(ui.session, { recognition, speech_detected: true });
-      // Silence: keep listening a few times in hands-free mode, then stand by.
-      if ($("handsFree").checked && ui.silentRestarts++ < 3) {
-        startListening();
-        if (speechDetected && ui.phase === "listening") setPhase("listening", "Didn't catch that. Please say it again…");
-      } else setPhase("idle", speechDetected ? "Didn't catch that: press Talk or Space, or type" : "Ready: press Talk or Space");
-    }
-  };
-  ui.rec = rec;
+function release(mic) {
+  mic.closed = true;
+  if (mic.stream) for (const t of mic.stream.getTracks()) t.stop();
+  if (mic.ctx && mic.ctx.state !== "closed") mic.ctx.close();
+}
+
+function closeMic() {
+  if (ui.mic) release(ui.mic);
+  ui.mic = null;
+}
+
+function muteMic(muted) {
+  if (ui.mic && ui.mic.stream) for (const t of ui.mic.stream.getTracks()) t.enabled = !muted;
+}
+
+function hearingFailed(text) {
+  stopListening();
+  switchOff("handsFree");
+  showWarn(text);
+  setPhase("idle", "Ready: type, or press Talk to try again");
+}
+
+async function startListening() {
+  if (!ui.voice || !ui.session || ui.phase === "ended" || ui.phase === "thinking") return;
+  if (ui.speech) return interrupt(); // listening starts once the interruption is reported
+  stopListening();
+  const session = ui.session;
   setPhase("listening");
-  try { rec.start(); } catch { setPhase("idle"); }
+  const mic = openMic();
+  try {
+    await mic.ready;
+  } catch (err) {
+    if (ui.session !== session || ui.phase !== "listening") return;
+    return hearingFailed(
+      err.name === "NotAllowedError" ? "Microphone access was blocked. Allow it in the browser, or use the text box."
+        : err.name === "NotFoundError" ? "No microphone was found. You can keep typing."
+          : "The microphone couldn't be opened. You can keep typing, or press Talk to try again.");
+  }
+  if (ui.session !== session || ui.phase !== "listening" || ui.mic !== mic || ui.listener) return;
+  const socket = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/sessions/${session}/listen`);
+  ui.listener = Voice.createListener(socket, {
+    onPartial: (text) => {
+      if (!ui.interimEl) ui.interimEl = addMsg("user", text, "interim");
+      else ui.interimEl.textContent = text;
+    },
+    onTurn: ({ text, endpointing_ms }) => {
+      const heard = performance.now();
+      const speechEnd = endpointing_ms === undefined ? undefined : heard - endpointing_ms;
+      sendTurn(text, "voice", { heard, speechEnd }, { recognition: "final", speech_detected: true });
+    },
+    onStopped: () => {
+      stopListening();
+      setPhase("idle", "Ready: press Talk or Space");
+    },
+    onError: () => {
+      reportTiming(session, { recognition: "error" });
+      hearingFailed(HEARING_DOWN);
+    },
+  });
+  muteMic(false);
 }
 
 function stopListening() {
-  if (ui.rec) {
-    const r = ui.rec;
-    ui.rec = null;
-    try { r.abort(); } catch {}
-  }
+  muteMic(true);
+  if (ui.listener) ui.listener.stop();
+  ui.listener = null;
   if (ui.interimEl) { ui.interimEl.remove(); ui.interimEl = null; }
 }
 
@@ -232,18 +255,21 @@ function reportTiming(session, body) {
 async function sendTurn(text, source, marks = {}, heard = {}) {
   if (!ui.session || ui.phase === "thinking") return;
   const session = ui.session;
+  const turn = ++ui.turn;
   stopListening();
   addMsg("user", text, "", source === "voice" ? "voice" : "typed");
   setPhase("thinking");
   let res;
   marks.sent = performance.now();
   try {
-    res = await api(`/api/sessions/${ui.session}/turn`, { text, source });
+    res = await api(`/api/sessions/${session}/turn`, { text, source });
   } catch (err) {
+    if (ui.session !== session) return;
     addMsg("agent", "Sorry, I couldn't reach the assistant. Please try again.", "degraded", String(err.message || err));
     setPhase("idle");
     return;
   }
+  if (ui.session !== session) return; // the call ended while we waited
   marks.replied = performance.now();
   const cls = res.emergency ? "emergency" : res.degraded ? "degraded" : "";
   const meta = [`${res.latency_ms} ms`, res.emergency && `escalation: ${res.emergency}`, res.degraded && "fallback reply"]
@@ -251,22 +277,21 @@ async function sendTurn(text, source, marks = {}, heard = {}) {
   const el = addMsg("agent", res.reply, cls, meta);
   renderState(res.state, res);
 
-  const outcome = await speak(res.speech, marks);
+  const outcome = await speak(session, res, marks);
   const timings = Voice.timings(marks);
   $("kvVoice").textContent = Voice.describeTimings(timings);
   reportTiming(session, { ...heard, ...timings });
-  if (res.awaiting_confirmation) {
-    const path = outcome === "done" ? "delivered" : "interrupted";
-    const r = await api(`/api/sessions/${ui.session}/${path}`, { operation_id: res.awaiting_confirmation }).catch(() => null);
-    if (r) renderState(r.state);
-    if (outcome !== "done") el.classList.add("cut");
-  } else if (outcome === "interrupted" && ui.session) {
-    // A yes must not confirm a spelling question the caller cut off.
-    await api(`/api/sessions/${ui.session}/interrupted`, {}).catch(() => null);
+  if (outcome === "interrupted") el.classList.add("cut"); // a failed one is still there to read
+  if (res.awaiting_confirmation || outcome !== "done") {
+    // Without an operation id: a yes must not confirm a spelling question the caller cut off.
+    const body = { operation_id: res.awaiting_confirmation || null };
+    const r = await api(`/api/sessions/${session}/${Voice.deliveryReport(outcome)}`, body).catch(() => null);
+    if (r && ui.turn === turn) renderState(r.state);
   }
+  if (ui.turn !== turn || ui.session !== session) return; // the caller typed something, or hung up
   if (res.ended) return endCall(true);
   if (outcome === "interrupted" || $("handsFree").checked) startListening();
-  else setPhase("idle");
+  if (ui.phase !== "listening") setPhase("idle");
 }
 
 // -------------------------------------------------------------------- call
@@ -274,34 +299,46 @@ async function sendTurn(text, source, marks = {}, heard = {}) {
 async function startCall() {
   $("transcript").innerHTML = "";
   $("toolList").innerHTML = '<li class="muted">none yet</li>';
-  stopListening();
-  synth && synth.cancel();
+  endCall();
+  $("voiceWarn").hidden = true;
+  for (const id of ui.switchedOff) $(id).checked = true;
+  ui.switchedOff.clear();
+  const turn = ++ui.turn;
   let s;
   try {
+    await configured;
+    if (!ui.voice) showWarn(NO_VOICE);
+    else {
+      ui.speaker = ui.speaker || new AudioContext({ sampleRate: Voice.SPEECH_RATE });
+      await ui.speaker.resume(); // allowed because the caller has just clicked
+      if ($("handsFree").checked) openMic().ready.catch(() => {}); // asked for now, reported when we listen
+    }
     s = await api("/api/sessions", {});
     ui.session = s.session_id;
     setMode(s.mode, s.model);
   } catch (err) {
+    closeMic();
+    setPhase("idle", "Press Start call");
     showWarn(`Could not start a session: ${err.message}`);
     return;
   }
   $("startBtn").textContent = "New call";
-  ui.silentRestarts = 0;
   renderState({ verified_as: null, pending: null, backend_down: false });
   const text = s.greeting;
   addMsg("agent", text);
   $("kvVoice").textContent = "–";
   setPhase("idle");
-  const outcome = await speak(s.speech);
+  const outcome = await speak(s.session_id, s);
+  if (ui.turn !== turn || ui.session !== s.session_id) return;
   if ($("handsFree").checked || outcome === "interrupted") startListening();
-  else setPhase("idle");
+  if (ui.phase !== "listening") setPhase("idle");
 }
 
 function endCall(byAgent = false) {
-  interrupt();
+  ui.session = null; // first, so nothing below starts listening again
+  if (ui.speech) ui.speech.stop();
   stopListening();
-  synth && synth.cancel();
-  ui.session = null;
+  closeMic();
   setPhase("ended", byAgent ? "Call ended by assistant" : "Call ended");
 }
 
@@ -330,7 +367,7 @@ $("textForm").onsubmit = (e) => {
   const t = $("textInput").value.trim();
   if (!t) return;
   $("textInput").value = "";
-  if (ui.phase === "speaking") interrupt();
+  if (ui.speech) interrupt();
   sendTurn(t, "text");
 };
 $("outage").onchange = async (e) => {
@@ -356,14 +393,19 @@ for (const s of SCENARIOS) {
   b.textContent = s;
   b.onclick = () => {
     if (!ui.session) return showWarn("Start a call first.");
-    if (ui.phase === "speaking") interrupt();
+    if (ui.speech) interrupt();
     sendTurn(s, "text");
   };
   li.appendChild(b);
   $("scenarios").appendChild(li);
 }
 
-if (!SR) showWarn("Speech recognition isn't supported in this browser (use Chrome, Edge or Safari). The text box works everywhere.");
-if (synth) synth.onvoiceschanged = () => pickVoice();
-api("/api/config").then((c) => setMode(c.mode, c.model)).catch(() => {});
+window.addEventListener("pagehide", () => endCall()); // closes the microphone and any open connection
+
+const NO_VOICE = "Voice is off: the server has no Deepgram key. Type instead; everything else works.";
+const configured = api("/api/config").then((c) => {
+  setMode(c.mode, c.model);
+  ui.voice = c.voice;
+  if (!c.voice) showWarn(NO_VOICE);
+}).catch(() => {});
 setPhase("idle", "Press Start call");

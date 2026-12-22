@@ -16,7 +16,7 @@ All data is synthetic. Nothing here is a HIPAA or medical-safety claim.
 Transports (thin)                 Conversation core                        Mock clinic system
 -----------------                 -----------------                        ------------------
 Browser voice UI (CP3) ──┐
-  Web Speech API STT/TTS │
+  speech by Deepgram     │
 Text CLI (CP2)  ─────────┼──►  ConversationEngine (CP2)
 Live eval harness (CP4) ─┘       1. deterministic emergency/crisis check ── fixed script, no LLM
                                  2. begin_turn(is_affirmation(caller's own words)): keep or cancel the pending proposal
@@ -65,6 +65,7 @@ real-world bugs (see "timeout after commit" below).
 |---|---|---|
 | Python | 3.14 | Current release. (It was first chosen for the M1 voice-stack plan; see below. Nothing now *requires* 3.14, but every dependency ships wheels for it.) |
 | `anthropic` | 2.21.0 | Current SDK. The M1 plan pinned 1.17.0 only because `pipecat-ai` required `anthropic<2`; dropping Pipecat removed that constraint. |
+| `websockets` | 17.4 | The connection to Deepgram Flux, and uvicorn's WebSocket support (added with the Deepgram switch). The Deepgram SDK isn't used: two calls don't need it. |
 | fastapi / uvicorn / pydantic / httpx / pyyaml / python-dotenv / pytest | 0.166.0 / 0.56.0 / 2.14.4 / 0.29.0 / 6.0.4 / 1.2.4 / 9.2.0 | Current releases at the time. |
 
 - **Tooling:** `uv`. `pyproject.toml` pins direct dependencies exactly, and
@@ -75,6 +76,9 @@ real-world bugs (see "timeout after commit" below).
   same path the agent uses.
 
 ### Voice stack: the plan that was dropped (CP0)
+*Superseded in part on 2026-12-22: the browser still captures and plays audio,
+but recognition and synthesis are now Deepgram's (see "Deepgram speech" in §4).*
+
 M1 planned a server-side pipeline: Pipecat + Deepgram (STT) + Cartesia (TTS)
 over WebRTC. For the sprint it was replaced by the **browser Web Speech
 API** (recognition and synthesis in Chrome) talking to a small session API.
@@ -526,6 +530,60 @@ read-back in 8 caller turns instead of 14.
   (`empty`), which the page can't recover. Deepgram replaces Chrome's speech
   next.
 
+### Deepgram speech (2026-12-22, implemented, tested and run in Chrome with synthetic voices)
+Chrome's voice was robotic and its recognition often returned nothing for a
+lone "no". Flux and the `aura-2-thalia-en` voice were chosen by the project
+owner after comparing them on their own recorded voice.
+
+```
+microphone ─ws─► /listen ─ws─► Flux          one connection per caller turn
+page ◄─ {"turn", text} ──┘
+page ── POST /turn ──► engine                the same path as typed text
+page ── GET /speech/{reply_id} ──► Aura-2    plays while it downloads
+```
+
+- **Speech gets no path around the safety rules.** `/listen` only returns
+  text; the page posts it to `/turn` like typed text. Unfinished words are
+  shown, never sent as a turn: if the connection drops after "yes", nothing
+  is confirmed.
+- **One connection per turn,** so no audio is sent while the agent thinks or
+  talks, and nothing heard earlier can leak into a later turn. The microphone
+  stays open for the call but muted, because opening it takes long enough to
+  lose a quick "no". Audio recorded while connecting is kept.
+- **The server speaks only its own latest reply,** by id and once. The page
+  can't send text to be spoken or loop to spend the credit.
+- **A read-back counts as delivered only when its last sound has played.** The
+  page reports that, and the server refuses a report for a reply whose audio
+  it didn't finish sending. If the voice fails, the read-back is cancelled,
+  "Speak replies" is switched off, and later read-backs are confirmed as text.
+- **Limits:** 30 s without speech, 120 s and the matching amount of audio per
+  connection, one listener per call, same-origin only, none after a recorded
+  handoff. Logs hold reasons and error labels, never words or Deepgram's own
+  error text.
+
+**Ending turns early, and the cost** (`turns.py`). `eot_threshold=0.5` and
+`eot_timeout_ms=1500` make Flux quick, but it then ends turns that aren't
+over. All measured on 2026-12-22 with synthetic voices, so real callers will
+differ:
+- "Yes ... but not Tuesday" came back as "yes" first, which would have
+  committed the change. Slow phone numbers and spellings came back in pieces.
+  13 of 48 ordinary sentences were cut at a comma or full stop; the rest
+  arrived within 0.76 s.
+- So a turn is held and joined with what follows: 0.9 s normally, 1.2 s for a
+  yes to a read-back, 3 s for an unfinished number, date or spelling (judged by
+  what the agent just asked), and not at all for a plain no or a complete
+  phone number. In the last run 0 of 18 ordinary sentences and 0 of 12 slow
+  phone numbers were cut. *Trade-off:* that wait is part of every reply's delay.
+- **Slow spelling is still the weak spot.** With 0.8-1.5 s between isolated
+  synthetic letters, 4 of 12 were cut (one cause was fixed afterwards and not
+  re-measured), and many letters were misheard. The
+  caller is then asked again; the read-back still spells the name.
+- **Lost short words.** After pure digital silence Flux lost 11 of 48 lone
+  "yes"/"no" clips: it transcribed the word but never called it a turn. With
+  faint noise mixed in it lost 0 of 96, so the page adds noise (`mic.js`). As a
+  backstop, a plain "no" that stands for 1 s counts anyway. A "yes" does not,
+  because it can commit a change.
+
 ### Privacy and minimising what the LLM sees
 - The LLM never sees `patient_id`. Verification returns only
   `{verified, first_name}`.
@@ -742,7 +800,9 @@ integrity.
 
 ## 8. Voice transport (CP3)
 
-- **Half-duplex turn-taking:** the microphone is never open while the agent
+*Speech moved to Deepgram on 2026-12-22 (see §4); these rules still hold.*
+
+- **Half-duplex turn-taking:** the microphone is muted while the agent
   speaks, so the agent cannot transcribe itself. This avoids echo problems
   without echo cancellation, at the cost of natural barge-in.
 - **Interruption:** the caller interrupts with a button or Esc; playback
@@ -755,10 +815,12 @@ integrity.
   and HTTP level; the browser side is manual).
 - **Demo controls:** a text fallback, a debug panel (tool calls, latency,
   state) and an outage switch that makes the backend transport fail.
-- The page's pure logic (what counts as heard, timings) is in `voice.js` and
+- The page's socket, playback and timing logic is in `voice.js` and
   tested with Node's test runner through pytest (since CP9). The rest of the
   page, and how it sounds, is tested by hand in Chrome by the project owner;
-  for CP9 the page was also driven once in headless Chrome with fake speech.
+  for CP9 the page was also driven once in headless Chrome with fake speech,
+  and for the Deepgram switch with real Deepgram, synthetic voices and a
+  scripted stand-in for Claude.
 
 ---
 
@@ -791,8 +853,13 @@ integrity.
   closures (weather, training days) and no per-provider leave beyond blocked
   slots. Appointments already booked on a closure (in a database seeded
   before CP8) are left as they are.
-- **Not a phone system.** Browser STT/TTS only, Chrome-specific, no
-  telephony, no streaming partial transcripts, no VAD barge-in.
+- **Voice depends on Deepgram.** The caller's audio and the agent's replies are
+  sent there, and requests don't opt out of Deepgram's model improvement
+  programme (`mip_opt_out`, which may affect the price). Fine for synthetic
+  data; to be settled before any public hosting. Background speech (a TV) can
+  still be taken for the caller.
+- **Not a phone system.** Browser voice only, tested in Chrome, no
+  telephony, no VAD barge-in.
   End-to-end voice latency has not been measured yet (the page records it
   since CP9); the numbers in §7 are
   text-in to text-out inside the engine.
@@ -873,6 +940,8 @@ integrity.
 ## 11. Planned work
 
 ### CP9: left to check or decide
+*(Written before the Deepgram switch. The questions about Chrome's voice and
+recognition no longer apply; the rest waits for the owner's voice retest.)*
 - **By ear, in Chrome:** how "Doctor" and the spelled letters sound (some
   voices read a lone "A" as "uh").
 - **Whether a short "no" now gets through,** and which case it was: the

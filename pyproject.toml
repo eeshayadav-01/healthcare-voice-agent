@@ -5,7 +5,8 @@ description = "Conversational voice AI receptionist for a fictional clinic (port
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 # Exact pins for direct dependencies; uv.lock pins the full transitive tree.
-# Voice uses the browser Web Speech API, so no Pipecat (and no anthropic<2 pin).
+# Voice talks to Deepgram directly (websockets for listening, httpx for speech), so no
+# Pipecat (and no anthropic<2 pin).
 dependencies = [
     "fastapi==0.166.0",
     "uvicorn==0.56.0",
@@ -14,6 +15,7 @@ dependencies = [
     "pyyaml==6.0.4",
     "python-dotenv==1.2.4",
     "anthropic==2.21.0",
+    "websockets==17.4",
 ]
 
 [dependency-groups]

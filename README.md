@@ -1,7 +1,7 @@
 # healthcare-voice-agent
 
 A voice AI receptionist for **Sunrise Family Clinic**, a fictional family
-medicine practice. Callers talk to it in the browser; it books, reschedules
+medicine practice. Callers talk to it in the browser (speech by Deepgram); it books, reschedules
 and cancels appointments, answers clinic questions, and hands off to staff.
 It does not give medical advice, and it escalates emergencies with a fixed
 script before the model is involved.
@@ -19,7 +19,7 @@ immediate 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 485, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 592, no API key and no network (`uv run pytest`) |
 | Live end-to-end scenarios | 15 against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
 
@@ -28,7 +28,7 @@ immediate 911/988 escalation.
 ```mermaid
 flowchart LR
     subgraph Transports
-        B["Browser voice UI<br/>(Web Speech API STT/TTS,<br/>half-duplex)"]
+        B["Browser voice UI<br/>(microphone and playback,<br/>half-duplex)"]
         C[Text CLI]
         E[Live eval harness]
     end
@@ -44,6 +44,7 @@ flowchart LR
     subgraph Backend["Mock clinic system"]
         F[FastAPI] --> S[ClinicService] --> Q[(SQLite)]
     end
+    B <-->|audio, via our server| V["Deepgram<br/>Flux (listening)<br/>Aura-2 (speaking)"]
     B & C & E -->|text| G --> A --> L
     L -->|tool calls| X -->|HTTP| F
     L -.-> D
@@ -80,7 +81,7 @@ prompt: [ENGINEERING_NOTES.md §1, §4, §5](ENGINEERING_NOTES.md).
 ## Setup
 
 Requirements: Python 3.14, [uv](https://docs.astral.sh/uv/) (`brew install uv`),
-and Google Chrome for voice.
+and a browser with a microphone for voice (tested in Google Chrome).
 
 ```bash
 uv sync
@@ -91,6 +92,11 @@ For the live model, sign in with `ant auth login` (a Claude Console
 account), or put an `ANTHROPIC_API_KEY` in `.env`. Without credentials the
 app runs in a clearly labelled **offline mock** mode that answers clinic
 FAQs only.
+
+For voice, put a `DEEPGRAM_API_KEY` in `.env` (free credit at
+[console.deepgram.com](https://console.deepgram.com)). Only the server uses
+it. Without one, or if Deepgram is down, the page says so and callers type.
+The caller's audio is sent to Deepgram; use synthetic details only.
 
 ## Run it
 
@@ -152,7 +158,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 485 deterministic tests, no API calls
+uv run pytest                          # 592 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 15 live scenarios (costs money; logs spend)
 ```
 
@@ -161,7 +167,8 @@ booking attempts and a forced failure in the middle of a reschedule), the
 executor's safety rules, and the engine driven by a scripted "model" that
 makes mistakes on purpose (confirming too early, confirming twice, timing
 out). The browser's own voice logic is tested with Node's built-in runner,
-called from pytest (skipped if Node isn't installed).
+called from pytest (skipped if Node isn't installed). Deepgram is replaced
+by a fake, so no test uses the network.
 
 The live suite drives the real model through booking, rescheduling,
 cancelling, the two Maria Garcias, Catherine/Katherine, Patel/Patil, a slot
@@ -199,6 +206,7 @@ reliability claim.
 | `AGENT_EFFORT` | `low` | Lower is faster; see ENGINEERING_NOTES §5 |
 | `AGENT_LLM_TIMEOUT_S` | `20` | Per-request timeout |
 | `AGENT_LLM_FALLBACKS` | `true` | Server-side refusal fallback |
+| `DEEPGRAM_API_KEY` | | Speech recognition and the agent's voice; empty = typing only |
 | `CLINIC_DB_PATH` | `var/clinic.db` | |
 | `CLINIC_REFERENCE_DATE` | today | Seed date for availability (`YYYY-MM-DD`) |
 | `CLINIC_ENABLE_ADMIN` | `false` | Demo-only reset button (`/api/reset`, `/admin/reset`); set `true` for local demos |
@@ -210,8 +218,10 @@ reliability claim.
 The full list is in [ENGINEERING_NOTES.md §9](ENGINEERING_NOTES.md). The main ones:
 
 - Simulated identity check (name + DOB), not authentication.
-- Browser speech only (Chrome), half-duplex, no telephony; end-to-end
-  voice latency is recorded by the page but not yet measured.
+- Browser voice only, half-duplex, no telephony. A turn is held for about a
+  second in case the caller goes on (3 s in the middle of a phone number or a
+  spelling), which adds to the delay. End-to-end voice latency with the live
+  model is recorded by the page but not yet measured.
 - Small live evaluation: 15 scripted scenarios with a cooperative scripted
   caller, a few runs, and one model/effort setting.
 - Emergency detection is keyword-based with the model as backstop (it can
@@ -224,6 +234,8 @@ The full list is in [ENGINEERING_NOTES.md §9](ENGINEERING_NOTES.md). The main o
 src/clinic_agent/
   agent/       engine.py (turn loop), llm.py (Claude + test providers),
                guardrails.py (emergency, explicit yes, spelling), prompt.py, state.py
+  deepgram.py  speech to text (Flux) and text to speech (Aura-2)
+  turns.py     has the caller finished, or is more coming?
   speech.py    reply text -> what is spoken ("Dr." -> "Doctor", spelled names)
   tools/       executor.py (session-aware tool layer), client.py (HTTP), faq.py
   backend/     FastAPI + SQLite mock practice system, deterministic seed

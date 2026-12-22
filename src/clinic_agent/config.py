@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -31,6 +31,8 @@ class Settings:
     # Mount the mock clinic backend at /clinic in the demo web app. It has no
     # authentication and trusts any patient_id, so it is off unless asked for.
     expose_backend: bool = False
+    # Voice (server-side only). None: the demo is text only. Never part of the repr.
+    deepgram_api_key: str | None = field(default=None, repr=False)
 
 
 def load_settings() -> Settings:
@@ -48,6 +50,7 @@ def load_settings() -> Settings:
         llm_fallbacks=os.getenv("AGENT_LLM_FALLBACKS", "true").lower() == "true",
         enable_fault_injection=os.getenv("CLINIC_ENABLE_FAULTS", "true").lower() == "true",
         expose_backend=os.getenv("CLINIC_EXPOSE_BACKEND", "false").lower() == "true",
+        deepgram_api_key=os.getenv("DEEPGRAM_API_KEY", "").strip() or None,
     )
 
 

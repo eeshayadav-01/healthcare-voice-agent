@@ -6,7 +6,7 @@
   <title>Sunrise Family Clinic · AI receptionist demo</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body data-mic="/static/mic.js">
   <header class="topbar">
     <div class="brand">
       <span class="logo" aria-hidden="true">☀</span>
@@ -52,7 +52,7 @@
           <dt>Verified caller</dt><dd id="kvVerified">–</dd>
           <dt>Pending change</dt><dd id="kvPending">–</dd>
           <dt>Last turn</dt><dd id="kvLatency">–</dd>
-          <dt title="From the end of your speech (as the browser detects it) to the first word of the reply">Voice delay</dt><dd id="kvVoice">–</dd>
+          <dt title="From the end of your last word to the first sound of the reply">Voice delay</dt><dd id="kvVoice">–</dd>
         </dl>
         <h3>Tool calls (last turn)</h3>
         <ul id="toolList" class="tools"><li class="muted">none yet</li></ul>
