@@ -82,6 +82,16 @@ def test_other_hyphens_are_left_alone(text):
     assert speech_segments(text) == [text]
 
 
+@pytest.mark.parametrize("letters", ["N... O... A... H", "N…O…A…H", "N ... O ... A ... H"])
+def test_letters_separated_by_dots_are_one_run(letters):
+    # Voice call of 2026-12-16: each "O..." was its own utterance.
+    assert speech_segments(f"Slowly, like {letters}? Thanks.") == ["Slowly, like N, O, A, H?", "Thanks."]
+
+
+def test_dots_between_words_are_left_alone():
+    assert speech_segments("One moment... I see it.") == ["One moment...", "I see it."]
+
+
 def test_whitespace_and_empty_text():
     assert speech_segments("One moment.\n\nAll done.") == ["One moment.", "All done."]
     assert speech_segments("  ") == []

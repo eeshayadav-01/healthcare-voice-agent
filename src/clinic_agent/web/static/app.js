@@ -260,6 +260,9 @@ async function sendTurn(text, source, marks = {}, heard = {}) {
     const r = await api(`/api/sessions/${ui.session}/${path}`, { operation_id: res.awaiting_confirmation }).catch(() => null);
     if (r) renderState(r.state);
     if (outcome !== "done") el.classList.add("cut");
+  } else if (outcome === "interrupted" && ui.session) {
+    // A yes must not confirm a spelling question the caller cut off.
+    await api(`/api/sessions/${ui.session}/interrupted`, {}).catch(() => null);
   }
   if (res.ended) return endCall(true);
   if (outcome === "interrupted" || $("handsFree").checked) startListening();

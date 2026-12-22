@@ -1,7 +1,9 @@
 """Web session API (transport layer) with a scripted LLM."""
 
+import hashlib
 import json
 import logging
+import re
 
 import httpx
 import pytest
@@ -46,6 +48,21 @@ async def test_index_and_config(web):
     for name in ("voice.js", "app.js"):
         assert (await web.get(f"/static/{name}")).status_code == 200
     assert (await web.get("/api/config")).json()["mode"] == "scripted"
+
+
+async def test_browsers_never_run_a_cached_old_script(web):
+    # The 2026-12-16 retest ran Chrome's cached app.js from before CP9.
+    page = await web.get("/")
+    assert page.headers["cache-control"] == "no-cache"
+    urls = re.findall(r'(?:src|href)="(/static/[^"]+)"', page.text)
+    assert len(urls) == 3
+    for url in urls:
+        path, _, version = url.partition("?v=")
+        body = await web.get(url)
+        assert version == hashlib.sha256(body.content).hexdigest()[:12], path  # new content, new URL
+        assert body.headers["cache-control"] == "no-cache"
+        again = await web.get(url, headers={"If-None-Match": body.headers["etag"]})
+        assert again.status_code == 304 and again.headers["cache-control"] == "no-cache"
 
 
 async def turn(web, sid, text):

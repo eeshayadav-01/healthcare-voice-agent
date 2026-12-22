@@ -18,7 +18,8 @@ Two decisions are too important to leave to the model:
   utterance that is nothing but a yes counts.
 * Spelling (CP8). `spelled_letters` finds the names the caller spelled
   letter by letter, so registration can require the caller's own spelling
-  rather than the model's word for it.
+  rather than the model's word for it. `offered_spelling` finds the spelling
+  a plain yes would confirm, when the agent read one out (CP9).
 """
 
 from __future__ import annotations
@@ -218,6 +219,28 @@ def spelled_letters(text: str) -> list[str]:
             runs.append(current)
         current = ""
     return runs
+
+
+_SENTENCE = re.compile(r"[^.!?]+[.!?]*")
+_IS_THAT_RIGHT = re.compile(r"^(?:and )?(?:is|was) (?:that|this|it) (?:right|correct)$")
+# A yes to these is not a yes to one spelling: a request, a choice, a contrast.
+_NOT_ONE_SPELLING = re.compile(r"\b(?:could|can|would|will|please|like|or|not|no|without|instead|rather)\b")
+
+
+def offered_spelling(reply: str) -> list[str]:
+    """The letter runs that a plain yes to this agent reply would confirm (CP9).
+
+    Only a reply whose single question, at its end, is about one spelling counts:
+    "Is that N-O-A-H?" or "That's N-O-A-H. Is that right?".
+    """
+    text = re.sub(r"(?:\.{2,}|\u2026)", " ", reply).strip()  # "N... O... A... H"
+    if text.count("?") != 1 or not text.endswith("?"):
+        return []
+    sentences = [s.strip() for s in _SENTENCE.findall(text) if s.strip()]
+    asked = sentences[-1]
+    if len(sentences) > 1 and _IS_THAT_RIGHT.match(asked.rstrip("?").strip().lower()):
+        asked = sentences[-2]
+    return [] if _NOT_ONE_SPELLING.search(asked.lower()) else spelled_letters(asked)
 
 
 def spelled_words(words: list[str], runs: list[str]) -> set[int]:

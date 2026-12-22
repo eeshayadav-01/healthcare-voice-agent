@@ -22,6 +22,8 @@ _TITLE = re.compile(r"\bDr(s?)\b\.?(?=\s+[A-Z])")
 # Single letters joined by hyphens, as in the registration read-back.
 # "X-ray" and "T-shirt" don't match: the part after the hyphen is a word.
 _SPELLED = re.compile(r"(?<![\w-])([^\W\d_](?:-[^\W\d_])+)(?![\w-])(,?)")
+# The same letters with dots between them ("N... O... A... H"), as the model sometimes writes them.
+_DOTTED = re.compile(r"(?<![\w'-])[^\W\d_](?:\s*(?:\.{2,}|\u2026)\s*[^\W\d_](?![\w'-]))+")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _ABBREVIATION = re.compile(r"(?:\b(?:Mr|Mrs|Ms|St|Jr|Sr)|\b[ap]\.m)\.$", re.I)
 
@@ -35,6 +37,7 @@ def _letters(m: re.Match[str]) -> str:
 def speech_segments(text: str) -> list[str]:
     """The utterances to speak, in order."""
     text = _TITLE.sub(r"Doctor\1", text)
+    text = _DOTTED.sub(lambda m: re.sub(r"[\s.\u2026]+", "-", m.group()), text)
     text = _SPELLED.sub(_letters, text)
     segments: list[str] = []
     for piece in _SENTENCE_END.split(text.strip()):

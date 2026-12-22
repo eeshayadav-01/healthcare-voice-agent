@@ -465,3 +465,91 @@ async def test_names_spelled_in_capitals_are_stored_with_normal_capitalisation(e
 async def test_the_identity_read_back_uses_normal_capitalisation(executor):
     res = await executor.execute("verify_patient", {"full_name": "MARIA GARCIA", "date_of_birth": "1985-03-14"})
     assert "your name as Maria Garcia," in res["read_back"]
+
+
+# ------------------------- CP9 follow-up: a yes to a spelling the agent read out
+# Voice call of 2026-12-16: the caller said "Yes" to "Is your last name spelled
+# B-E-C-K-E-R?", registration still refused, and spelling took 14 turns.
+
+NOAH = {"first_name": "Noah", "last_name": "Becker", "date_of_birth": "2002-12-17", "phone": "555-0142"}
+
+
+@pytest.mark.parametrize(
+    ("reply", "runs"),
+    [
+        # From that call.
+        ("Sorry, I'm having trouble catching that, I heard B-E-C-E-K-A-R that time. Is your last name spelled B-E-C-K-E-R?", ["becker"]),
+        ("Thank you. And is your first name spelled N-O-A-H?", ["noah"]),
+        ("Is that N... O... A... H?", ["noah"]),
+        ("So that's N-O-A-H. Is that right?", ["noah"]),
+        ("Is it N-O-A-H and B-E-C-K-E-R?", ["noah", "becker"]),
+        # A yes to these doesn't say how the name is spelled.
+        ("Is that N-O-A-H? And what's your last name, spelled letter by letter?", []),
+        ("Is that N-O-A-H? Shall we go on?", []),
+        ("Have you been here before? And is that N-O-A-H?", []),
+        ("Could you spell your first name letter by letter, like N-O-A-H?", []),
+        ("Is it L-I or L-E-E?", []),
+        ("Is it N-O-A-H, not N-O-A?", []),
+        ("I heard N-O-A-H. What's your date of birth?", []),
+        ("I have N-O-A-H.", []),
+        ("What's your date of birth?", []),
+    ],
+)
+def test_which_spelling_a_yes_would_confirm(reply, runs):
+    assert guardrails.offered_spelling(reply) == runs
+
+
+async def test_a_yes_to_a_spelling_the_agent_read_out_counts(app, faq, clock):
+    engine, provider = make_engine(app, faq, clock, [])
+    provider.script += ["Is your first name spelled N-O-A-H?"]
+    await engine.handle("Noah and o-ah")
+    provider.script += ["Thanks. Is your last name spelled B-E-C-K-E-R?"]
+    await engine.handle("Yes")
+    provider.script += [[("register_patient", NOAH)]]
+    res = await engine.handle("Yes, that's right.")
+    assert res.awaiting_confirmation == pending_id(engine) and "N-O-A-H, B-E-C-K-E-R" in res.reply
+
+
+@pytest.mark.parametrize("answer", ["No", "Yes, but with a K", "Becker"])
+async def test_only_a_plain_yes_confirms_an_offered_spelling(app, faq, clock, answer):
+    engine, provider = make_engine(app, faq, clock, [])
+    provider.script += ["Is your last name spelled B-E-C-K-E-R?", "Okay."]
+    await engine.handle("Becker")
+    await engine.handle(answer)
+    assert "becker" not in engine.state.spelled
+
+
+async def test_a_later_yes_does_not_confirm_an_offered_spelling(app, faq, clock):
+    engine, provider = make_engine(app, faq, clock, [])
+    provider.script += ["Is your last name spelled B-E-C-K-E-R?", "We open at 8. Anything else?", "Go ahead."]
+    await engine.handle("Becker")
+    await engine.handle("What time do you open?")
+    await engine.handle("Yes")
+    assert engine.state.spelled == []
+
+
+async def test_an_interrupted_spelling_question_cannot_be_confirmed(app, faq, clock):
+    engine, provider = make_engine(app, faq, clock, [])
+    provider.script += ["Is your last name spelled B-E-C-K-E-R?", "Okay."]
+    await engine.handle("Becker")
+    engine.mark_interrupted(None)
+    await engine.handle("Yes")
+    assert engine.state.spelled == []
+
+
+async def test_a_spelling_the_caller_agreed_to_must_still_match_the_name(app, faq, clock):
+    engine, provider = make_engine(app, faq, clock, [])
+    provider.script += ["Is it N-O-A-H and B-E-K-E-R?", [("register_patient", NOAH)], "Could you spell your last name?"]
+    await engine.handle("Noah Becker")
+    res = await engine.handle("Yes")
+    assert res.tool_calls[0]["code"] == "SPELLING_REQUIRED" and engine.state.pending is None
+
+
+async def test_names_are_asked_for_one_at_a_time(executor):
+    res = await executor.execute("register_patient", NOAH)
+    assert "spell only their first name" in res["error"]["message"]
+    spell(executor, "Noah")
+    res = await executor.execute("register_patient", NOAH)
+    assert "spell only their last name" in res["error"]["message"]
+    prompt = system_prompt(REF_DATE)
+    assert "ask for their full name first" in prompt and "one name at a time" in prompt

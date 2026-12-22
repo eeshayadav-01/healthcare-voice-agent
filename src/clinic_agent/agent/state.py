@@ -268,7 +268,7 @@ class SessionState:
     # ------------------------------------------------------ spelling (CP8)
 
     def note_spelling(self, runs: list[str]) -> None:
-        """Letters the caller spelled in this turn (from their words, never the model). Not logged."""
+        """Letters the caller spelled in this turn, or said yes to when the agent read them out. Not logged."""
         self.spelled.extend(r for r in runs if r not in self.spelled)
 
     # --------------------------------------------------- recovery and safety

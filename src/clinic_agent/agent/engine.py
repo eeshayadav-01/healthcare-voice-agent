@@ -106,6 +106,7 @@ class ConversationEngine:
         self.llm_failures = 0
         self.greeting = GREETING
         self._cancel_note: str | None = None
+        self._offered_spelling: list[str] = []  # what a yes to the last reply would confirm
         self._emergency: str | None = None  # category reported by the model in this turn
 
     @property
@@ -121,6 +122,7 @@ class ConversationEngine:
 
     def mark_interrupted(self, operation_id: str | None = None) -> None:
         emit(self.session_id, "playback_interrupted", operation_id=operation_id)
+        self._offered_spelling = []  # the caller may not have heard all of it
         pending = self.state.pending
         if pending and operation_id == pending.id and pending.turn == self.state.turn:
             self.state.invalidate_pending("interrupted")
@@ -132,6 +134,7 @@ class ConversationEngine:
         started = time.perf_counter()
         text = (text or "").strip()[:2000]
         result = await self._handle(text)
+        self._offered_spelling = guardrails.offered_spelling(result.reply)
         result.latency_ms = round((time.perf_counter() - started) * 1000)
         result.verified_as = self.state.verified_first_name
         emit(
@@ -155,6 +158,8 @@ class ConversationEngine:
             return TurnResult(EMPTY_INPUT, mode, 0)
         note = CANCEL_NOTES.get(reason or "")
         self.state.note_spelling(guardrails.spelled_letters(text))
+        if self._offered_spelling and guardrails.is_affirmation(text):
+            self.state.note_spelling(self._offered_spelling)
         if guardrails.is_handoff_request(text):
             self.state.note_handoff_request()
 

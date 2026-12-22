@@ -19,7 +19,7 @@ immediate 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 427, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 454, no API key and no network (`uv run pytest`) |
 | Live end-to-end scenarios | 15 against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
 
@@ -69,8 +69,8 @@ How a booking goes through:
 
 A new patient registers the same way, with one more check: the caller must
 spell their first and last name letter by letter (code reads the letters
-from the caller's own words, not from the model), and the read-back spells
-them. A likely duplicate record is created and flagged for staff, never
+from the caller's own words, or from a spelling the agent read out and the
+caller answered with a plain yes), and the read-back spells them. A likely duplicate record is created and flagged for staff, never
 merged, and the caller hears the same thing either way, so registration
 can't be used to find out who is a patient.
 
@@ -152,7 +152,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 427 deterministic tests, no API calls
+uv run pytest                          # 454 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 15 live scenarios (costs money; logs spend)
 ```
 

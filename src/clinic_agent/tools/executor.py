@@ -457,18 +457,21 @@ class ToolExecutor:
             return LOCKED_OUT
         if self.state.registrations >= MAX_REGISTRATIONS:
             return REGISTRATION_LIMIT
-        # The caller's own words must spell both names: the model's arguments can't stand in for that.
+        # The caller must have spelled both names, or said yes to a spelling read out to them (CP9):
+        # the model's arguments can't stand in for that.
         first, last = name_words(inp.first_name), name_words(inp.last_name)
         covered = spelled_words(first + last, self.state.spelled)
         missing = [label for label, indexes in (("first", range(len(first))), ("last", range(len(first), len(first + last))))
                    if not indexes or not set(indexes) <= covered]
         if missing:
             what = "first and last name" if len(missing) == 2 else f"{missing[0]} name"
+            then = ", then their last name in the next turn" if len(missing) == 2 else ""
             return error(
                 ErrorCode.SPELLING_REQUIRED,
-                f"Before registering, ask the caller to spell their {what} letter by letter. The system checks the "
-                "caller's own words, so call register_patient again only after they have spelled it, using exactly "
-                "those letters.",
+                f"The caller has not yet spelled their {what}. Ask them to spell only their {missing[0]} name, letter "
+                f"by letter{then}. If you can't make out a spelling, read out your best guess as a yes-or-no question "
+                "(\"Is that N-O-A-H?\"); a plain yes counts as the caller's spelling. Then call register_patient again "
+                "with exactly those letters.",
             )
         op = PendingOperation(
             kind="register",

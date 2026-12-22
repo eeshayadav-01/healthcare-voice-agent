@@ -17,6 +17,8 @@ the fault switch makes that transport fail on demand.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -24,7 +26,7 @@ from typing import Annotated, Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -44,6 +46,27 @@ from clinic_agent.tools.faq import FaqKnowledgeBase
 STATIC = Path(__file__).parent / "static"
 MAX_SESSIONS = 50
 SESSION_TTL_S = 30 * 60
+
+
+NO_CACHE = {"Cache-Control": "no-cache"}  # keep a copy, but check it's current before using it
+
+
+class FreshStaticFiles(StaticFiles):
+    """Static files the browser must revalidate (CP9: Chrome ran an old app.js from its cache)."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(NO_CACHE)
+        return response
+
+
+def index_page() -> str:
+    """index.html with a content hash in each static URL, so a changed file is never served from cache."""
+    def versioned(m: re.Match[str]) -> str:
+        digest = hashlib.sha256((STATIC / m.group(1)).read_bytes()).hexdigest()[:12]
+        return f'"/static/{m.group(1)}?v={digest}"'
+
+    return re.sub(r'"/static/([\w.-]+)"', versioned, (STATIC / "index.html").read_text(encoding="utf-8"))
 
 
 FaultMode = Literal["down", "lose_response", "slow"]
@@ -135,7 +158,7 @@ def create_web_app(
     if settings.expose_backend:
         # Debugging only: no authentication, and it trusts any patient_id.
         app.mount("/clinic", backend)  # inspect the mock backend at /clinic/docs
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.mount("/static", FreshStaticFiles(directory=STATIC), name="static")
 
     def get(session_id: str) -> Session:
         s = sessions.get(session_id)
@@ -167,8 +190,8 @@ def create_web_app(
         }
 
     @app.get("/")
-    def index() -> FileResponse:
-        return FileResponse(STATIC / "index.html")
+    def index() -> HTMLResponse:
+        return HTMLResponse(index_page(), headers=NO_CACHE)
 
     probe: LLMProvider = provider_factory()  # mode is fixed for the process lifetime
 

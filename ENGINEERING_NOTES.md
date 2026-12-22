@@ -141,7 +141,7 @@ streaming pipeline back (see §9).
 | Identity change clears state | Proposing a check for another identity supersedes the pending operation; a confirmed check for a different identity clears the old verification, even if it fails | `test_identity_change_clears_verification_and_pending`, `test_failed_attempt_as_someone_else_ends_previous_identity` |
 | Identity is confirmed before lookup (CP6) | `verify_patient` and `register_patient` only propose; the app reads the details back and the lookup or insert runs after the caller's yes, so a misheard name costs no attempt | `test_identity_read_back_comes_before_any_lookup`, `test_a_misheard_identity_the_caller_rejects_costs_no_attempt`, `test_registration_creates_the_record_only_after_the_caller_confirms` |
 | One record per verified identity (CP6) | Verification and registration use the same name normalisation; verification refuses when several records match | `test_an_exact_match_uses_the_same_name_rule_as_verification`, `test_verify_refuses_when_several_records_match_name_and_dob`, `test_ambiguous_identity_is_not_verified_and_not_explained` |
-| The caller spells a new patient's names (CP8) | `register_patient` is refused (`SPELLING_REQUIRED`) unless the caller's own words, read by the engine, spelled both names letter by letter as whole words; the read-back spells them again | `test_registration_requires_the_caller_to_spell_both_names`, `test_a_spelling_counts_only_when_it_matches_whole_words`, `test_the_engine_takes_the_spelling_from_the_callers_turns`, `test_the_read_back_spells_both_names` |
+| The caller spells a new patient's names (CP8) | `register_patient` is refused (`SPELLING_REQUIRED`) unless the caller's own words, read by the engine, spelled both names letter by letter as whole words, or (CP9) were a plain yes to a spelling the agent had just read out; the read-back spells them again | `test_registration_requires_the_caller_to_spell_both_names`, `test_a_spelling_counts_only_when_it_matches_whole_words`, `test_the_engine_takes_the_spelling_from_the_callers_turns`, `test_the_read_back_spells_both_names` |
 | Likely duplicates are flagged, never merged (CP8) | A similar name plus the same or a near DOB or the same phone creates the record and a `duplicate_reviews` row; an exact match is the existing record | `test_a_spelling_variant_with_the_same_dob_is_created_and_flagged`, `test_likely_duplicates_are_flagged_for_staff`, `test_an_exact_match_is_the_existing_record_not_a_new_one` |
 | Registration doesn't reveal who is a patient (CP8) | The result is identical for a new, a flagged and an existing record; the verification spelling hint follows every first failure, and the backend reports no near match | `test_new_flagged_and_existing_registrations_look_the_same`, `test_the_verification_hint_does_not_depend_on_who_is_a_patient`, `test_the_backend_no_longer_reports_near_matches` |
 | One registration per call (CP8) | A second registration is refused (`REGISTRATION_LIMIT`); one the caller rejected doesn't count | `test_only_one_registration_per_call`, `test_a_registration_the_caller_rejects_does_not_use_up_the_limit` |
@@ -255,6 +255,8 @@ tests now also check that the ledger holds one registration.
 script, then restored): every one fails at least one test. Two survived the
 first version: a rule that only capitals count as spelling (removed, it wasn't
 needed) and the failure step missing from the staff summary (test added).
+For the CP9 follow-up (454 tests; 14 changes), one survived at first: a
+reply with two questions could still offer a spelling (test case added).
 
 ### Who decides "the caller said yes"? (reworked in CP6)
 The code review of PR #1 found the V1 version too loose: any reply sent
@@ -480,6 +482,28 @@ From the manual sessions of 2026-12-14 to 2026-12-16.
   sentence after a completed change, and for "leave everything as it is?"
   when the caller says a bare "no" to "which one?" (in the voice session it
   asked "which one" three times). Prompt-level, so not guaranteed.
+
+**Follow-up from the first retest** (one voice call, 2026-12-16; implemented
+and tested, not yet heard in Chrome). Chrome ran its cached `app.js` from
+before CP9, so the call tested none of the page changes. It did show that
+registration took 14 caller turns, most of them spelling.
+- **Cached scripts.** The page and static files are sent with
+  `Cache-Control: no-cache`, and script URLs carry a content hash.
+- **A yes to a spelling counts.** The caller said "Yes" to "Is your last name
+  spelled B-E-C-K-E-R?", but only letters the caller said were accepted, so
+  they had to spell both names again. Now a strict yes in the very next turn
+  counts, if the reply asked one question and it was about one spelling
+  (`guardrails.offered_spelling`; not "like N-O-A-H", "L-I or L-E-E?"). An
+  interrupted question can't be confirmed: the page now reports every
+  interruption, not only of read-backs. *Trade-off:* this relaxes the CP8
+  rule, since the model writes the letters. A caller could agree to a wrong
+  spelling, and nothing in code stops the model offering one before the caller
+  has tried. The registration read-back still spells both names and needs its
+  own yes.
+- **One name at a time.** The prompt and the `SPELLING_REQUIRED` message ask
+  for the full name, then one name's spelling per turn. Prompt-level.
+- **"N... O... A... H"** is spoken as one run of letters; each "O..." was its
+  own utterance.
 
 ### Privacy and minimising what the LLM sees
 - The LLM never sees `patient_id`. Verification returns only
@@ -836,7 +860,8 @@ integrity.
   which this fix can't recover).
 - **End-to-end timings.** Nothing about endpointing changes before those
   numbers exist.
-- **Prompt changes not yet run live:** short confirmations, a bare "no" to
+- **Registration by voice:** whether spelling now takes fewer turns.
+- **Prompt changes not yet run live:** one name at a time, short confirmations, a bare "no" to
   "which one?", never "I'll see you". Handoff latency after CP9 is not
   measured either.
 - Not done, by decision: a 14-day date list in the prompt (`find_slots` and
