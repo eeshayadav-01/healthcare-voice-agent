@@ -118,7 +118,7 @@ _PERSON = (
 _HANDOFF = [
     rf"\b(?:talk|speak|chat) (?:to|with) {_PERSON}",
     r"\b(?:transfer|connect|put) me\b",
-    rf"\b(?:get|reach) {_PERSON}",
+    rf"\b(?:get|reach|give)(?: me)? {_PERSON}",
     r"\bhave (?:someone|somebody|a person|staff|the front desk|a nurse|the office) (?:call|ring|contact|get back to) me\b",
     r"\b(?:want|need|like) (?:to (?:talk|speak) (?:to|with) )?(?:a |an )?(?:real|live|actual) (?:person|human)\b",
     r"^(?:a |an |the )?(?:real |live )?(?:person|human|operator|representative|agent|receptionist|front desk|staff)"
@@ -133,6 +133,32 @@ def is_handoff_request(text: str) -> bool:
     if t.startswith(("is this", "are you", "am i talking", "am i speaking")):
         return False
     return any(re.search(p, t) for p in _HANDOFF)
+
+
+# Deliberately narrow: missing a topic costs the caller one short question,
+# while seeing one that isn't there ends the call without context for staff.
+_TOPIC = re.compile(
+    r"\b(?:about|regarding|concerning|because)\s+(?!(?:it|this|that|something|stuff|things?|you|me)\b(?:\s*$|[.?!,]))\w+"
+)
+
+
+def handoff_topic_given(text: str) -> bool:
+    """True when a request for a person also says what it is about."""
+    return bool(_TOPIC.search(text.lower()))
+
+
+# ----------------------------------------------------------------- doctors
+
+_NAMED_DOCTOR = re.compile(r"\b(?:dr|doctor)\b\.?\s+([a-z]+)(?:'s)?(?:\s+([a-z]+))?")
+
+
+def named_doctors(text: str) -> set[str]:
+    """The one or two words after each "Dr." or "Doctor" the caller said.
+
+    May include other words ("Dr. Patel next"): compare with real doctors' names.
+    """
+    t = text.lower().replace("\u2019", "'")
+    return {w for m in _NAMED_DOCTOR.finditer(t) for w in m.groups() if w}
 
 
 # ------------------------------------------------------------ confirmation

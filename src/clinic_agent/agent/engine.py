@@ -46,7 +46,7 @@ from clinic_agent.agent.prompt import GREETING, build_tools, system_prompt
 from clinic_agent.agent.state import SessionState
 from clinic_agent.clock import clinic_today
 from clinic_agent.observability import emit, timer
-from clinic_agent.tools.executor import CHANGE_LABELS, ToolExecutor, describe_outcome
+from clinic_agent.tools.executor import CHANGE_LABELS, HANDOFF_TOPIC, ToolExecutor, describe_outcome
 
 MAX_TOOL_ROUNDS = 8
 TURN_DEADLINE_S = 30.0
@@ -161,7 +161,8 @@ class ConversationEngine:
         if self._offered_spelling and guardrails.is_affirmation(text):
             self.state.note_spelling(self._offered_spelling)
         if guardrails.is_handoff_request(text):
-            self.state.note_handoff_request()
+            self.state.note_handoff_request(topic_given=guardrails.handoff_topic_given(text))
+        self.state.note_doctors(guardrails.named_doctors(text))
 
         emergency = guardrails.detect_emergency(text)
         if emergency:
@@ -260,6 +261,16 @@ class ConversationEngine:
                 closing = " ".join([*self.state.notes_for_caller, AFTER_TRANSFER])
                 self.history.append({"role": "assistant", "content": closing})
                 return closing
+
+            # So does asking what the request for a person is about: it is recorded next turn.
+            if (
+                self.state.handoff_topic_asked_turn == self.state.turn
+                and any(c.name == "transfer_to_staff" for c in turn.tool_calls)
+                and not any(c["ok"] and c["tool"] in ANSWER_TOOLS for c in calls)
+            ):
+                question = " ".join([*self.state.notes_for_caller, HANDOFF_TOPIC])
+                self.history.append({"role": "assistant", "content": question})
+                return question
 
             # A new proposal ends the turn: the caller hears the read-back built
             # from validated data, so what they confirm is exactly what executes.

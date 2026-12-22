@@ -159,7 +159,7 @@ streaming pipeline back (see §9).
 | Slot taken after search | Commit-time `SLOT_ALREADY_TAKEN` invalidates the pending operation | `test_slot_taken_between_proposal_and_confirmation` |
 | Emergency stops scheduling | The deterministic detector answers with a fixed script and `flag_emergency()` voids the pending operation; **since CP4, new proposals are refused too** (`EMERGENCY_ACTIVE`). **Since CP7** an emergency the model recognises (`report_emergency`) does the same, and the app speaks the fixed script | `test_emergency_blocks_pending_mutation`, `test_no_new_proposals_after_an_emergency`, `test_model_reported_emergency_speaks_the_fixed_script_and_locks_booking` |
 | Routine mentions don't escalate (CP7) | "stroke", "poison" and "emergency" count only outside historical, benign or administrative phrases | `test_historical_and_administrative_mentions_do_not_escalate`, `test_genuine_emergencies_still_escalate` |
-| A handoff needs the caller's consent (CP7) | `transfer_to_staff` records at once only if the caller's own words asked for a person (this turn or the last); otherwise the app asks, and it is recorded after a strict yes via `confirm_operation` | `test_without_a_request_the_tool_only_offers`, `test_an_offer_without_a_yes_records_nothing`, `test_a_request_covers_the_next_turn_but_not_later` |
+| A handoff needs the caller's consent (CP7) | `transfer_to_staff` records without asking for consent only if the caller's own words asked for a person (this turn or the last), and a first request with no topic is first asked what it is about; otherwise the app asks, and it is recorded after a strict yes via `confirm_operation` | `test_without_a_request_the_tool_only_offers`, `test_an_offer_without_a_yes_records_nothing`, `test_a_request_covers_the_next_turn_but_not_later` |
 | A handoff offer says why (CP7 follow-up) | The offer is app-written and ends the turn, so it starts with app-written sentences for what happened earlier in the same turn: failed verification, an emergency refusal (911/988), an outage, a change not made or of unknown outcome, a completed change, an unanswered question | `test_live_call_3_the_caller_hears_why_before_the_offer`, `test_offer_after_a_failed_commit_says_what_happened`, `test_the_reason_is_only_for_the_turn_it_happened_in` |
 | The call never ends on a question (CP7) | A reply that ends the call and contains "?" is replaced by the fixed closing (plus any change completed that turn) | `test_the_call_never_ends_on_a_question`, `test_a_degraded_turn_after_a_recorded_handoff_does_not_ask_a_question` |
 | Bounded retries | Two failed verifications produce `MAX_ATTEMPTS_EXCEEDED`; two LLM failures in a row produce a recorded handoff; repeated backend failures tell the model to stop retrying (CP4); **since CP7** a failed commit is retried once by the executor, never by the model | `test_two_failed_verifications_lock_verification`, engine handoff tests, `test_repeated_backend_failures_tell_the_model_to_stop_retrying`, `test_the_automatic_retry_is_bounded_and_says_nothing_changed` |
@@ -504,6 +504,27 @@ registration took 14 caller turns, most of them spelling.
   for the full name, then one name's spelling per turn. Prompt-level.
 - **"N... O... A... H"** is spoken as one run of letters; each "O..." was its
   own utterance.
+
+**Follow-up from the second retest** (three voice calls, 2026-12-22, $0.12;
+implemented and tested offline, not yet run live). Registration reached its
+read-back in 8 caller turns instead of 14.
+- **"Can I talk to a real person" ended the call at once.** The prompt said to
+  ask what it was about, but the tool recorded any request straight away. Now
+  a first request that names no topic gets one app-written question, and the
+  handoff is recorded in the next turn. Once per call, never after an
+  emergency. Topic detection is narrow ("about/regarding/because ..."), so a
+  topic said another way costs one extra question. "Get me a person" is now
+  recognised as a request too.
+- **"My appointment with Dr. Patil" was answered with "which one?"** because
+  Patel and Patil sound alike. For new bookings the agent still asks. For the
+  caller's own appointments, `get_appointments` now points out the one whose
+  doctor the caller named, and the model is told to go straight on: the
+  read-back names the doctor and time and needs a yes. *Trade-off:* a misheard
+  name reads back the wrong appointment, which the caller must reject. The
+  model follows this from the message and prompt; code doesn't force it.
+- **A lone "no" was lost several times:** Chrome reported speech with no text
+  (`empty`), which the page can't recover. Deepgram replaces Chrome's speech
+  next.
 
 ### Privacy and minimising what the LLM sees
 - The LLM never sees `patient_id`. Verification returns only

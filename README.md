@@ -19,7 +19,7 @@ immediate 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 454, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 485, no API key and no network (`uv run pytest`) |
 | Live end-to-end scenarios | 15 against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
 
@@ -152,7 +152,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 454 deterministic tests, no API calls
+uv run pytest                          # 485 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 15 live scenarios (costs money; logs spend)
 ```
 

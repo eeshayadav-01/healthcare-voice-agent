@@ -102,6 +102,10 @@ class SessionState:
     unresolved: PendingOperation | None = None
     in_flight: str | None = None
     handoff_requested_turn: int | None = None
+    # Set by a first request for a person that didn't say what it is about.
+    handoff_topic_due: bool = False
+    handoff_topic_asked_turn: int | None = None
+    doctors_named: set[str] = field(default_factory=set)  # in the caller's latest words that named one
     # What the caller must hear before a handoff offer made in this turn,
     # written by the app (see ToolExecutor._transfer).
     caller_notes: list[str] = field(default_factory=list)
@@ -255,8 +259,9 @@ class SessionState:
 
     # ------------------------------------------------------ handoff (CP7)
 
-    def note_handoff_request(self) -> None:
+    def note_handoff_request(self, topic_given: bool = True) -> None:
         """The caller asked for a person in this turn (from their words, never the model)."""
+        self.handoff_topic_due = self.handoff_requested_turn is None and not topic_given
         self.handoff_requested_turn = self.turn
         self.log("handoff_requested")
 
@@ -264,6 +269,19 @@ class SessionState:
     def handoff_requested(self) -> bool:
         """A request counts in its own turn and the next (one clarifying question)."""
         return self.handoff_requested_turn is not None and self.turn - self.handoff_requested_turn <= 1
+
+    def must_ask_handoff_topic(self) -> bool:
+        """True once per call: in the turn of a first request that gave no topic."""
+        if not self.handoff_topic_due or self.handoff_requested_turn != self.turn or self.emergency_detected:
+            return False
+        self.handoff_topic_due = False
+        self.handoff_topic_asked_turn = self.turn
+        return True
+
+    def note_doctors(self, words: set[str]) -> None:
+        """Doctors the caller named in this turn; an earlier mention stands until they name another."""
+        if words:
+            self.doctors_named = words
 
     # ------------------------------------------------------ spelling (CP8)
 

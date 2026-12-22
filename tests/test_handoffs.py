@@ -15,7 +15,7 @@ from clinic_agent.agent import guardrails
 from clinic_agent.agent.engine import AFTER_TRANSFER, ConversationEngine
 from clinic_agent.agent.llm import LLMUnavailable, ScriptedProvider
 
-from clinic_agent.tools.executor import HANDOFF_OFFER
+from clinic_agent.tools.executor import HANDOFF_OFFER, HANDOFF_TOPIC
 
 from .conftest import FaultyTransport, confirm, make_executor, verify
 from .test_engine import assert_history_valid, make_engine
@@ -49,6 +49,8 @@ def handoffs(conn) -> int:
         "transfer me please",
         "can you connect me to the front desk",
         "can I get a real person",
+        "get me a person",
+        "just give me a human",
         "please have someone call me back",
         "operator",
         "representative please",
@@ -67,6 +69,8 @@ def test_requests_for_a_person(text):
         "who should I talk to about my test results",
         "is this a real person?",
         "I'll talk to my husband and call back",
+        "can you get me an appointment",
+        "give me the first one",
         "yes",
     ],
 )
@@ -337,7 +341,7 @@ async def test_the_call_never_ends_on_a_question(app, faq, clock, conn):
         [("lookup_faq", {"question": "What are your hours?"}), ("transfer_to_staff", REQUESTED)],
         "I've passed your request to the front desk. What day or time works best for a callback?",
     ])
-    res = await engine.handle("let me talk to a real person")
+    res = await engine.handle("let me talk to a real person about my bill")
     assert res.ended and handoffs(conn) == 1
     assert res.reply == AFTER_TRANSFER and "?" not in res.reply
 
@@ -345,7 +349,7 @@ async def test_the_call_never_ends_on_a_question(app, faq, clock, conn):
 async def test_a_recorded_handoff_ends_the_turn_with_the_apps_closing(app, faq, clock, conn):
     # CP9: the closing used to cost another model call, on the slowest turns of the call.
     engine, provider = make_engine(app, faq, clock, [[("transfer_to_staff", REQUESTED)], "not needed"])
-    res = await engine.handle("I want to speak with someone at the front desk")
+    res = await engine.handle("I want to speak with someone at the front desk about my bill")
     assert res.ended and handoffs(conn) == 1 and res.reply == AFTER_TRANSFER
     assert provider.script == ["not needed"]  # no second model call
     assert_history_valid(engine.history)
@@ -372,7 +376,7 @@ async def test_a_question_answered_in_the_same_turn_is_not_lost(app, faq, clock,
     engine, _ = make_engine(app, faq, clock, [
         [("lookup_faq", {"question": "What are your hours?"}), ("transfer_to_staff", REQUESTED)], closing,
     ])
-    res = await engine.handle("What are your hours? And I want to speak with someone at the front desk")
+    res = await engine.handle("What are your hours? And I want to speak with someone at the front desk about my bill")
     assert res.ended and res.reply == closing
 
 
@@ -381,5 +385,80 @@ async def test_a_degraded_turn_after_a_recorded_handoff_does_not_ask_a_question(
     engine, _ = make_engine(app, faq, clock, [
         [("lookup_faq", {"question": "What are your hours?"}), ("transfer_to_staff", REQUESTED)], "",
     ])
-    res = await engine.handle("let me talk to a real person")
+    res = await engine.handle("let me talk to a real person about my bill")
     assert res.ended and handoffs(conn) == 1 and "?" not in res.reply
+
+
+# ------------------------------- what is it about? (voice test of 2026-12-22)
+# "Can I talk to a real person" was recorded and the call ended at once: the
+# prompt said to ask what it was about first, but nothing enforced it.
+
+
+@pytest.mark.parametrize(
+    ("text", "given"),
+    [
+        ("Can I talk to a real person about a bill?", True),
+        ("I want to speak with someone regarding my test results", True),
+        ("get me a person because my refill is late", True),
+        ("Can I talk to a real person", False),
+        ("I want to speak with someone at the front desk", False),
+        ("This is ridiculous, get me a person", False),
+        ("I need to talk to someone about something", False),
+        ("Can I talk to someone about it", False),
+    ],
+)
+def test_whether_a_request_says_what_it_is_about(text, given):
+    assert guardrails.handoff_topic_given(text) is given
+
+
+async def test_a_bare_request_is_asked_what_it_is_about_before_it_is_recorded(app, faq, clock, conn):
+    engine, provider = make_engine(app, faq, clock, [[("transfer_to_staff", REQUESTED)], "not needed"])
+    res = await engine.handle("Can I talk to a real person")
+    assert res.reply == HANDOFF_TOPIC and res.reply.endswith("?")
+    assert not res.ended and handoffs(conn) == 0 and provider.script == ["not needed"]
+    assert_history_valid(engine.history)
+
+    provider.script[:] = [[("transfer_to_staff", REQUESTED)]]
+    res = await engine.handle("A billing question")
+    assert res.ended and handoffs(conn) == 1 and res.reply == AFTER_TRANSFER
+
+
+async def test_the_topic_is_asked_only_once(app, faq, clock, conn):
+    engine, provider = make_engine(app, faq, clock, [[("transfer_to_staff", REQUESTED)]])
+    await engine.handle("Can I talk to a real person")
+    provider.script += [[("transfer_to_staff", REQUESTED)]]
+    res = await engine.handle("Just get me a person")
+    assert res.ended and handoffs(conn) == 1
+
+
+async def test_the_topic_is_not_asked_again_if_the_model_asked(app, faq, clock, conn):
+    engine, provider = make_engine(app, faq, clock, ["Of course. What is it about?"])
+    await engine.handle("Can I talk to a real person")
+    provider.script += [[("transfer_to_staff", REQUESTED)]]
+    res = await engine.handle("I just want to talk to a person")
+    assert res.ended and handoffs(conn) == 1
+
+
+async def test_after_an_emergency_the_topic_is_not_asked(app, faq, clock, conn):
+    engine, provider = make_engine(app, faq, clock, [])
+    await engine.handle("I'm having chest pain right now")
+    provider.script += [[("transfer_to_staff", REQUESTED)]]
+    res = await engine.handle("get me a person")
+    assert res.ended and handoffs(conn) == 1
+
+
+async def test_an_answer_in_the_same_turn_is_kept_when_the_topic_is_asked(app, faq, clock, conn):
+    reply = "We're open 8 to 5. What would you like to talk to staff about?"
+    engine, _ = make_engine(app, faq, clock, [
+        [("lookup_faq", {"question": "What are your hours?"}), ("transfer_to_staff", REQUESTED)], reply,
+    ])
+    res = await engine.handle("What are your hours? And can I talk to a real person?")
+    assert res.reply == reply and not res.ended and handoffs(conn) == 0
+
+
+async def test_the_topic_question_starts_with_what_the_caller_must_hear(app, faq, clock, conn):
+    engine, _ = make_engine(app, faq, clock, [[("transfer_to_staff", REQUESTED)]])
+    engine.state.note_for_caller("Your booking was not made.")
+    engine.state.caller_notes_turn = 1  # noted in the turn about to start
+    res = await engine.handle("get me a person")
+    assert res.reply == "Your booking was not made. " + HANDOFF_TOPIC

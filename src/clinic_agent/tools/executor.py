@@ -237,6 +237,8 @@ HANDOFF_OFFER = (
     "That will end this call. Would you like me to do that?"
 )
 
+HANDOFF_TOPIC = "Of course. What is it about, so our staff can follow up with you?"
+
 # A handoff offer ends the turn with app-written text, so anything the model
 # would have said first is dropped (CP7 live check, call 3: the caller heard
 # the offer but not that verification had failed). The offer therefore starts
@@ -579,7 +581,20 @@ class ToolExecutor:
         result = {"ok": True, "appointments": [_appointment_view(a) for a in res.data["appointments"]]}
         if not result["appointments"]:
             result["message"] = NO_APPOINTMENTS
+        elif match := self._named_appointment(result["appointments"]):
+            result["message"] = (
+                f"The caller named {match['provider']}, and only appointment_id {match['appointment_id']} is with them. "
+                "If they want to cancel or move it, go straight on with that one. Do not ask which appointment they "
+                "mean: the read-back names the doctor and time, so they can correct it."
+            )
         return result
+
+    def _named_appointment(self, appointments: list[dict]) -> dict | None:
+        """The one appointment, of several, whose doctor's surname the caller said."""
+        if len(appointments) < 2:
+            return None
+        matches = [a for a in appointments if name_words(a["provider"])[-1] in self.state.doctors_named]
+        return matches[0] if len(matches) == 1 else None
 
     async def _find_slots(self, inp: FindSlotsInput) -> dict:
         provider_id = None
@@ -907,6 +922,15 @@ class ToolExecutor:
         # The model's stated reason grants nothing: only the caller's own
         # request, or their yes to the offer, lets a handoff be recorded.
         if self.state.handoff_requested:
+            if self.state.must_ask_handoff_topic():
+                return {
+                    "ok": True,
+                    "status": "topic_needed",
+                    "message": (
+                        "Nothing is recorded yet. The caller is being asked what their request is about; if you write "
+                        "the reply, end it with that question. When they answer, call transfer_to_staff again."
+                    ),
+                }
             return await self.record_handoff(**details)
         read_back = " ".join([*self.state.notes_for_caller, HANDOFF_OFFER])
         op = self.state.propose(PendingOperation(kind="handoff", handoff=details, read_back=read_back))

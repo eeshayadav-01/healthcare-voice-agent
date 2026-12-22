@@ -330,7 +330,7 @@ async def test_after_transfer_session_is_over(app, faq, clock):
                                 "outstanding_issue": "wants a human"})],
         "I've passed your request to the front desk.",
     ])
-    res = await engine.handle("let me talk to a real person")
+    res = await engine.handle("let me talk to a real person about my bill")
     assert res.ended
     res = await engine.handle("hello?")
     assert res.ended and "front desk" in res.reply
