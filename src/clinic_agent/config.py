@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+from anthropic import AnthropicError
+from anthropic.lib.credentials import default_credentials
 from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -59,4 +61,7 @@ def has_anthropic_credentials() -> bool:
     load_dotenv()
     if os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"):
         return True
-    return (Path.home() / ".config" / "anthropic").is_dir()
+    try:  # the SDK's own lookup: a leftover folder without a usable profile doesn't count
+        return default_credentials() is not None
+    except AnthropicError:
+        return False

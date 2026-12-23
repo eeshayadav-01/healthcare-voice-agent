@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 VisitType = Literal["new_patient", "follow_up", "annual_physical", "sick_visit"]
 PartOfDay = Literal["morning", "afternoon", "any"]
+CLOCK_TIME = r"^([01]\d|2[0-3]):[0-5]\d$"  # "16:00"
 
 
 class ErrorCode(StrEnum):

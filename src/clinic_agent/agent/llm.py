@@ -105,6 +105,12 @@ class AnthropicProvider:
             raise LLMUnavailable(f"http_{exc.status_code}") from exc
         except anthropic.APIConnectionError as exc:
             raise LLMUnavailable("connection") from exc
+        except anthropic.AnthropicError as exc:  # e.g. a sign-in profile that can't be read or refreshed
+            raise LLMUnavailable("auth") from exc
+        except TypeError as exc:  # what the SDK raises when it finds no credentials at all
+            if "authentication method" not in str(exc):
+                raise
+            raise LLMUnavailable("auth") from exc
 
         text = " ".join(b.text for b in resp.content if b.type == "text").strip()
         calls = [ToolCall(b.id, b.name, dict(b.input or {})) for b in resp.content if b.type == "tool_use"]

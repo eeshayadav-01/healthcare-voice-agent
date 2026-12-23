@@ -297,13 +297,21 @@ async function sendTurn(text, source, marks = {}, heard = {}) {
 // -------------------------------------------------------------------- call
 
 async function startCall() {
+  if ($("startBtn").disabled) return;
+  $("startBtn").disabled = true; // a double click must not start two calls
+  const s = await openCall().finally(() => { $("startBtn").disabled = false; });
+  if (s) await greet(s);
+}
+
+// Resolves to the new session, or to nothing if it couldn't be started.
+async function openCall() {
   $("transcript").innerHTML = "";
   $("toolList").innerHTML = '<li class="muted">none yet</li>';
   endCall();
   $("voiceWarn").hidden = true;
   for (const id of ui.switchedOff) $(id).checked = true;
   ui.switchedOff.clear();
-  const turn = ++ui.turn;
+  ++ui.turn;
   let s;
   try {
     await configured;
@@ -322,6 +330,11 @@ async function startCall() {
     showWarn(`Could not start a session: ${err.message}`);
     return;
   }
+  return s;
+}
+
+async function greet(s) {
+  const turn = ui.turn;
   $("startBtn").textContent = "New call";
   renderState({ verified_as: null, pending: null, backend_down: false });
   const text = s.greeting;

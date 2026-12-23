@@ -13,11 +13,11 @@ from __future__ import annotations
 import argparse
 import random
 import sqlite3
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 from clinic_agent.backend.db import connect, drop_all, init_schema, transaction
 from clinic_agent.clinic_calendar import closure_on
-from clinic_agent.clock import CLINIC_TZ, SystemClock, clinic_today, local_to_utc, to_iso_utc
+from clinic_agent.clock import CLINIC_TZ, SystemClock, clinic_today, from_iso, local_to_utc, to_iso_utc
 from clinic_agent.config import load_settings
 
 RNG_SEED = 42
@@ -97,11 +97,12 @@ def slot_times() -> list[time]:
     return times
 
 
-def seed(conn: sqlite3.Connection, reference_date: date) -> None:
-    rng = random.Random(RNG_SEED)
-    days = business_days(reference_date, BUSINESS_DAYS)
-    created_at = to_iso_utc(local_to_utc(reference_date - timedelta(days=7), time(9)))
+def _created_at(reference_date: date) -> str:
+    return to_iso_utc(local_to_utc(reference_date - timedelta(days=7), time(9)))
 
+
+def seed(conn: sqlite3.Connection, reference_date: date) -> None:
+    created_at = _created_at(reference_date)
     with transaction(conn):
         conn.executemany(
             "INSERT INTO providers (first_name, last_name, display_name, specialty) VALUES (?,?,?,?)",
@@ -111,39 +112,63 @@ def seed(conn: sqlite3.Connection, reference_date: date) -> None:
             "INSERT INTO patients (first_name, last_name, dob, phone, created_at) VALUES (?,?,?,?,?)",
             [(*p, created_at) for p in PATIENTS],
         )
+        _add_schedule(conn, reference_date)
 
-        provider_ids = {row["last_name"]: row["id"] for row in conn.execute("SELECT id, last_name FROM providers")}
-        scenario_keys = {
-            (provider_ids[prov], days[offset], t) for _, offset, t, prov, _ in SCENARIO_APPOINTMENTS
-        }
 
-        for provider_id in sorted(provider_ids.values()):
-            for day_index, day in enumerate(days):
-                for t in slot_times():
-                    start = local_to_utc(day, t)
-                    end = start + timedelta(minutes=SLOT_MINUTES)
-                    blocked = rng.random() < BLOCKED_FRACTION
-                    # Dr. Okafor has no afternoon availability in week one, which
-                    # supports "no acceptable availability" scenarios.
-                    if provider_id == provider_ids["Okafor"] and day_index < 5 and t >= LUNCH_END:
-                        blocked = True
-                    if (provider_id, day, t) in scenario_keys:
-                        blocked = False
-                    conn.execute(
-                        "INSERT INTO slots (provider_id, start_utc, end_utc, is_blocked) VALUES (?,?,?,?)",
-                        (provider_id, to_iso_utc(start), to_iso_utc(end), int(blocked)),
-                    )
+def _add_schedule(conn: sqlite3.Connection, reference_date: date) -> None:
+    """Two weeks of slots and the scenario appointments. Runs inside the caller's transaction."""
+    rng = random.Random(RNG_SEED)
+    days = business_days(reference_date, BUSINESS_DAYS)
+    created_at = _created_at(reference_date)
+    provider_ids = {row["last_name"]: row["id"] for row in conn.execute("SELECT id, last_name FROM providers")}
+    scenario_keys = {
+        (provider_ids[prov], days[offset], t) for _, offset, t, prov, _ in SCENARIO_APPOINTMENTS
+    }
 
-        for patient_index, offset, t, prov, visit_type in SCENARIO_APPOINTMENTS:
-            slot_id = conn.execute(
-                "SELECT id FROM slots WHERE provider_id = ? AND start_utc = ?",
-                (provider_ids[prov], to_iso_utc(local_to_utc(days[offset], t))),
-            ).fetchone()["id"]
-            conn.execute(
-                "INSERT INTO appointments (patient_id, slot_id, visit_type, status, created_at, updated_at)"
-                " VALUES (?,?,?,'booked',?,?)",
-                (patient_index + 1, slot_id, visit_type, created_at, created_at),
-            )
+    for provider_id in sorted(provider_ids.values()):
+        for day_index, day in enumerate(days):
+            for t in slot_times():
+                start = local_to_utc(day, t)
+                end = start + timedelta(minutes=SLOT_MINUTES)
+                blocked = rng.random() < BLOCKED_FRACTION
+                # Dr. Okafor has no afternoon availability in week one, which
+                # supports "no acceptable availability" scenarios.
+                if provider_id == provider_ids["Okafor"] and day_index < 5 and t >= LUNCH_END:
+                    blocked = True
+                if (provider_id, day, t) in scenario_keys:
+                    blocked = False
+                conn.execute(
+                    "INSERT INTO slots (provider_id, start_utc, end_utc, is_blocked) VALUES (?,?,?,?)",
+                    (provider_id, to_iso_utc(start), to_iso_utc(end), int(blocked)),
+                )
+
+    for patient_index, offset, t, prov, visit_type in SCENARIO_APPOINTMENTS:
+        slot_id = conn.execute(
+            "SELECT id FROM slots WHERE provider_id = ? AND start_utc = ?",
+            (provider_ids[prov], to_iso_utc(local_to_utc(days[offset], t))),
+        ).fetchone()["id"]
+        conn.execute(
+            "INSERT INTO appointments (patient_id, slot_id, visit_type, status, created_at, updated_at)"
+            " VALUES (?,?,?,'booked',?,?)",
+            (patient_index + 1, slot_id, visit_type, created_at, created_at),
+        )
+
+
+def extend_expired_schedule(conn: sqlite3.Connection, now: datetime) -> bool:
+    """Add a new schedule if no slot is left in the future. Existing records are kept.
+
+    The seed covers two weeks, so a demo restarted later had nothing to book
+    and no appointments to change. Returns whether anything was added.
+    """
+    with transaction(conn):
+        last = conn.execute("SELECT MAX(start_utc) FROM slots").fetchone()[0]
+        if last is not None and last > to_iso_utc(now):
+            return False
+        start = now.astimezone(CLINIC_TZ).date()
+        if last is not None and from_iso(last).astimezone(CLINIC_TZ).date() == start:
+            start += timedelta(days=1)  # today's slots exist already
+        _add_schedule(conn, start)
+    return True
 
 
 def reset_database(conn: sqlite3.Connection, reference_date: date) -> None:

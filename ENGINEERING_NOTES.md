@@ -584,6 +584,36 @@ differ:
   backstop, a plain "no" that stands for 1 s counts anyway. A "yes" does not,
   because it can commit a change.
 
+### Pre-merge code review (2026-12-22, implemented and tested; prompt and tool changes not yet run live)
+
+A review of the whole branch reported 16 problems; all 16 were confirmed and
+fixed. Regression tests are in `tests/test_review_fixes.py`, except the page
+fix, which was checked in Chrome against the old script.
+
+- **What the caller is told.** If a failure handoff can't be recorded, the
+  closing says so instead of promising a follow-up. A call records one handoff
+  at most. The outage note no longer says "nothing was changed" while an earlier
+  change is unresolved.
+- **Answers that were lost.** A planning note is stripped only if it starts like
+  one and holds no fact. When a read-back replaces an answer looked up in the
+  same turn, the model is told in the next turn to give it: the read-back itself
+  stays exactly what will be executed.
+- **Model failures.** An empty response is not kept in history (the API would
+  reject every later request), repeated empty replies reach the handoff, and
+  missing or broken credentials count as a model failure, not a crash. Auto mode
+  asks the SDK whether it can find credentials.
+- **Understanding the caller.** "Suffering from a stroke" and a stroke dated
+  today escalate. "Change it" is not a yes to a reschedule. Accents and curly
+  apostrophes don't fail verification. "B-E-C-K-E-R. I was born..." counts as
+  spelling Becker; the cost is that a spelled name ending in "i" or "a" and
+  followed by another word also counts without that letter, which the spelled
+  read-back exposes.
+- **Openings.** Only the three earliest slots were ever visible, so most times
+  could not be booked. `find_slots` now takes `earliest_time` and says when
+  there are more. An expired demo schedule is extended at startup.
+- **The page.** Other sites can't POST to the app (they could reset the demo),
+  and a double click on Start call starts one call.
+
 ### Privacy and minimising what the LLM sees
 - The LLM never sees `patient_id`. Verification returns only
   `{verified, first_name}`.

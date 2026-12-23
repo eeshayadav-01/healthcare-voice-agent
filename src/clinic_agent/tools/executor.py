@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import unicodedata
 from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Literal
@@ -45,7 +46,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from clinic_agent.agent.guardrails import name_words, spelled_words
 from clinic_agent.agent.state import PendingOperation, SessionState
-from clinic_agent.backend.models import ErrorCode, PartOfDay, VisitType
+from clinic_agent.backend.models import CLOCK_TIME, ErrorCode, PartOfDay, VisitType
 from clinic_agent.clinic_calendar import upcoming_closures
 from clinic_agent.clock import Clock, clinic_today
 from clinic_agent.tools.client import BackendResult, ClinicClient
@@ -89,7 +90,7 @@ def _name_case(v: str) -> str:
     stored and greeted as "NOAH BECKER".
     """
     if v.isupper() or v.islower():
-        return re.sub(r"[a-z]+", lambda m: m.group().capitalize(), v.lower())
+        return re.sub(r"[^\W\d_]+", lambda m: m.group().capitalize(), unicodedata.normalize("NFC", v.lower()))
     return v
 
 
@@ -119,6 +120,9 @@ class FindSlotsInput(_Input):
     end_date: date
     provider: str | None = Field(default=None, max_length=100)
     part_of_day: PartOfDay = "any"
+    earliest_time: str | None = Field(
+        default=None, pattern=CLOCK_TIME, description='Only slots at or after this time each day, 24-hour, e.g. "16:00".'
+    )
 
 
 class BookInput(_Input):
@@ -193,6 +197,12 @@ OUTAGE_NOTE = (
     "The clinic system appears to be down (repeated failures). Do not call more tools now. Tell the caller "
     "plainly that the system is having problems, that nothing was changed, and suggest calling back later. "
     "Try again only if the caller asks."
+)
+# When an earlier change may have been written, "nothing was changed" could be false.
+OUTAGE_NOTE_UNKNOWN = (
+    "The clinic system appears to be down (repeated failures). Do not call more tools now. Tell the caller "
+    "plainly that the system is having problems and that you still can't confirm whether their earlier request went "
+    "through, and suggest calling back later. Try again only if the caller asks."
 )
 
 NOT_VERIFIED = error(
@@ -405,7 +415,9 @@ class ToolExecutor:
             return result
         if self.state.record_failure(OUTAGE_STEP) < 2 or name == "confirm_operation":
             return result
-        err = {**err, "retryable": False, "message": err["message"] + " " + OUTAGE_NOTE}
+        u = self.state.unresolved
+        note = OUTAGE_NOTE_UNKNOWN if u is not None and u.outcome_unknown else OUTAGE_NOTE
+        err = {**err, "retryable": False, "message": err["message"] + " " + note}
         return {**result, "error": err}
 
     def _note_for_caller(self, name: str, result: dict) -> None:
@@ -620,7 +632,7 @@ class ToolExecutor:
             return error(ErrorCode.VALIDATION_ERROR, "That date range is in the past.")
         res = await self.client.find_slots(
             start_date=inp.start_date, end_date=inp.end_date, provider_id=provider_id, part_of_day=inp.part_of_day,
-            limit=MAX_SLOTS_OFFERED,
+            limit=MAX_SLOTS_OFFERED, earliest_time=inp.earliest_time,
         )
         if not res.ok:
             return from_backend(res)
@@ -634,6 +646,11 @@ class ToolExecutor:
         closed = [f"{d['spoken']} ({d['name']})" for d in res.data.get("closed_days", [])]
         if closed:
             result["closed_days"] = closed
+        if result["total_available"] > len(result["slots"]):
+            result["message"] = (
+                "Only the earliest matches are listed; there are more. Never say another time is unavailable without "
+                "searching for it: use earliest_time for a later time that day, or other dates."
+            )
         if not result["slots"]:
             result["message"] = "No availability matches. Offer different dates, times, or providers."
             if closed:

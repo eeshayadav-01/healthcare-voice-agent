@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse
 
 from clinic_agent.backend import models as m
 from clinic_agent.backend.db import connect, init_schema
-from clinic_agent.backend.seed import reset_database
+from clinic_agent.backend.seed import extend_expired_schedule, reset_database
 from clinic_agent.backend.service import ClinicService
 from clinic_agent.clock import Clock, SystemClock, clinic_today
 from clinic_agent.config import Settings, load_settings
@@ -61,6 +61,8 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     init_schema(bootstrap)
     if bootstrap.execute("SELECT COUNT(*) FROM providers").fetchone()[0] == 0:
         reset_database(bootstrap, settings.reference_date or clinic_today(clock))
+    elif settings.reference_date is None and extend_expired_schedule(bootstrap, clock.now()):
+        log.warning("The demo schedule had run out: added new openings and appointments from today.")
     bootstrap.close()
 
     app = FastAPI(title="Sunrise Family Clinic mock backend")
@@ -124,10 +126,12 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         provider_id: int | None = None,
         part_of_day: m.PartOfDay = "any",
         limit: Annotated[int, Query(ge=1, le=20)] = 5,
+        earliest_time: Annotated[str | None, Query(pattern=m.CLOCK_TIME)] = None,
     ) -> dict:
         return ok(
             svc.find_slots(
-                start_date=start_date, end_date=end_date, provider_id=provider_id, part_of_day=part_of_day, limit=limit
+                start_date=start_date, end_date=end_date, provider_id=provider_id, part_of_day=part_of_day, limit=limit,
+                earliest_time=earliest_time,
             )
         )
 

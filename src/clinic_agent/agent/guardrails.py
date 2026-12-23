@@ -60,8 +60,18 @@ _PAST = (
     r"(\d+|a|an|one|two|three|four|five|six|several|a few|a couple of) (years?|months?) ago|years ago|a while (ago|back)|"
     r"as a (child|kid))"
 )
+# A stroke dated like this is happening now, whatever comes before it.
+_NOW = (
+    r"(?! (just now|right now|now|today|tonight|this (morning|afternoon|evening)|yesterday|last night|"
+    r"(\d+|a|an|one|two|three|four|five|a few|a couple of|half an) (minutes?|hours?) ago))"
+)
 _ROUTINE = [
-    rf"\b(after|since|from|following) (my|his|her|their|a|the) (previous |last |old |earlier |past |first )?strokes?\b",
+    rf"\b(after|since|following) (my|his|her|their|a|the) (previous |last |old |earlier |past |first )?strokes?\b{_NOW}",
+    # "Suffering from a stroke" is current, so "from a stroke" alone is not history.
+    rf"\bfrom (my|his|her|their) (previous |last |old |earlier |past |first )?strokes?\b{_NOW}",
+    rf"\bfrom (a|the) (previous|last|old|earlier|past|first) strokes?\b{_NOW}",
+    rf"\bfrom (a|the) strokes? {_PAST}",
+    rf"\brecover(y|ing|ed)? from (a|the) strokes?\b{_NOW}",
     r"\b(history of|previous|prior|old|past|earlier) (a )?strokes?\b",
     rf"\b(had|has had|have had|suffered) (a |two |several )?(minor |mini |small |mild |little )?strokes? {_PAST}",
     rf"\b(my|his|her|their) strokes? {_PAST}",
@@ -175,8 +185,9 @@ _YES_PHRASE = (
 )
 # Naming the action ("cancel it") counts only for a read-back of that action,
 # so a yes can never fit one proposal and not another. Likewise "that's me"
-# answers only an identity read-back.
-_ACTION_VERBS = {"book": "book", "cancel": "cancel", "reschedule": "move|reschedule|change", "register": "create|register"}
+# answers only an identity read-back. "Change it" is not a yes to a reschedule:
+# it can as well mean "change what you just said".
+_ACTION_VERBS = {"book": "book", "cancel": "cancel", "reschedule": "move|reschedule", "register": "create|register"}
 _IDENTITY_PHRASE = r"(?:that|it|this) ?(?:'?s|is) me"
 _COURTESY = r"(?:\s(?:please|thanks|thank you|thank you so much|thanks so much))?"
 
@@ -218,13 +229,19 @@ def name_words(name: str) -> list[str]:
     return re.findall(r"[a-z]+", _letters_only(name))
 
 
+# Words that carry on from a spelled name, so its last letter was not the word "I" or "a".
+_AFTER_SPELLING = {".", "and", "then", "is", "that", "thats", "my", "the", "first", "last", "next", "for", "as", "like"}
+
+
 def spelled_letters(text: str) -> list[str]:
     """Runs of letters the caller spelled out one by one, in order.
 
     "E-L-I-S-A", "e l i s a" and "E. L. I. S. A." give "elisa", and "e double l e n"
     gives "ellen". Consecutive spelled names with no word between them form one
     run ("e-l-i-s-a-b-r-a-n-d-v-o-l-d", as in live call 7). A single letter on its own ("I",
-    "a") is not a run. Forms such as "B as in boy" are not understood.
+    "a") is not a run. When a word follows a run ending in "i" or "a", that letter may
+    have been the word "I" or "a" ("B-E-C-K-E-R. I was born..."), so the run without it is
+    given too; the read-back still spells out whichever name is registered. Forms such as "B as in boy" are not understood.
     """
     tokens = re.findall(r"[a-z]+", _letters_only(text.replace("\u2019", "'")))
     expanded: list[str] = []
@@ -243,6 +260,8 @@ def spelled_letters(text: str) -> list[str]:
             continue
         if len(current) >= 2:
             runs.append(current)
+            if token not in _AFTER_SPELLING and current[-1] in "ia" and len(current) > 2:
+                runs.append(current[:-1])
         current = ""
     return runs
 

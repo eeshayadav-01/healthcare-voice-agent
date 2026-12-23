@@ -122,6 +122,7 @@ class ClinicClient:
         provider_id: int | None = None,
         part_of_day: str = "any",
         limit: int = 5,
+        earliest_time: str | None = None,
     ) -> BackendResult:
         params: dict = {
             "start_date": start_date.isoformat(),
@@ -131,6 +132,8 @@ class ClinicClient:
         }
         if provider_id is not None:
             params["provider_id"] = provider_id
+        if earliest_time is not None:
+            params["earliest_time"] = earliest_time
         return await self._request("GET", "/slots", params=params)
 
     async def get_slot(self, slot_id: int) -> BackendResult:

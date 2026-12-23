@@ -57,10 +57,20 @@ SORRY_HANDOFF = (
     "I'm sorry, our system isn't working properly right now. I've passed your request to our front desk "
     "staff, and they will follow up with you. Goodbye."
 )
+SORRY_NO_HANDOFF = (
+    "I'm sorry, our system isn't working properly right now, and I couldn't pass your request on. "
+    "Please call us back during business hours. Goodbye."
+)
 AFTER_TRANSFER = "Your request has been passed to our front desk staff, and they will follow up with you. Goodbye."
 # Tools whose result the caller is waiting to hear: after one of these, the
 # model writes the closing of a handoff turn itself.
 ANSWER_TOOLS = {"lookup_faq", "list_providers", "find_slots", "get_appointments"}
+# Of those, the lookups a proposal is built from: its read-back covers them.
+LOOKUPS_FOR = {
+    "book": {"find_slots", "get_appointments", "list_providers"},
+    "reschedule": {"find_slots", "get_appointments", "list_providers"},
+    "cancel": {"get_appointments"},
+}
 EMPTY_INPUT = "Sorry, I didn't catch that. Could you say it again?"
 # Tool results for a turn cut short (review finding 8: a commit may have landed).
 INTERRUPTED_UNKNOWN = (
@@ -79,6 +89,13 @@ CANCEL_NOTES = {
     "not_confirmed": f"The caller did not answer the read-back with a clear yes, {_CANCELLED} Respond to what they said.",
     "expired": f"The earlier read-back was not acted on, {_CANCELLED}",
 }
+
+
+def _unspoken_note(tools: set[str]) -> str:
+    return (
+        f"In your last turn you also used {', '.join(sorted(tools))}, but only the read-back was spoken: anything else "
+        "was not spoken. If the caller had asked about it, answer it in this reply too."
+    )
 
 
 @dataclass
@@ -108,6 +125,9 @@ class ConversationEngine:
         self._cancel_note: str | None = None
         self._offered_spelling: list[str] = []  # what a yes to the last reply would confirm
         self._emergency: str | None = None  # category reported by the model in this turn
+        self._unspoken: set[str] = set()  # answers looked up, then replaced by a read-back
+        self._answer_owed = False  # this turn's reply should include such an answer
+        self._after_end = AFTER_TRANSFER  # said if the caller goes on after the call ended
 
     @property
     def session_id(self) -> str:
@@ -146,7 +166,7 @@ class ConversationEngine:
     async def _handle(self, text: str) -> TurnResult:
         mode = self.provider.mode
         if self.state.transferred:
-            return TurnResult(AFTER_TRANSFER, mode, 0, ended=True)
+            return TurnResult(self._after_end, mode, 0, ended=True)
         # Every caller turn, even an empty one, ends the window in which the
         # previous read-back can be confirmed.
         pending = self.state.pending
@@ -156,7 +176,9 @@ class ConversationEngine:
         if not text:
             self._cancel_note = reason  # tell the model on the next real turn
             return TurnResult(EMPTY_INPUT, mode, 0)
-        note = CANCEL_NOTES.get(reason or "")
+        unspoken, self._unspoken = self._unspoken, set()
+        self._answer_owed = bool(unspoken)
+        notes = [n for n in (CANCEL_NOTES.get(reason or ""), _unspoken_note(unspoken) if unspoken else None) if n]
         self.state.note_spelling(guardrails.spelled_letters(text))
         if self._offered_spelling and guardrails.is_affirmation(text):
             self.state.note_spelling(self._offered_spelling)
@@ -174,9 +196,12 @@ class ConversationEngine:
             return TurnResult(emergency.reply, mode, 0, emergency=emergency.category)
 
         completed_before = set(self.state.completed)
-        if note:
+        if reason in CANCEL_NOTES:
             emit(self.session_id, "proposal_cancelled_note", reason=reason)
-            content: str | list = [{"type": "text", "text": text}, {"type": "text", "text": f"(System note: {note})"}]
+        if notes:
+            content: str | list = [
+                {"type": "text", "text": text}, {"type": "text", "text": f"(System note: {' '.join(notes)})"},
+            ]
         else:
             content = text
         self.history.append({"role": "user", "content": content})
@@ -189,12 +214,13 @@ class ConversationEngine:
             kind = exc.kind if isinstance(exc, LLMUnavailable) else "turn_deadline"
             return await self._degraded(kind, completed_before, calls)
 
-        self.llm_failures = 0
         if self._emergency:
+            self.llm_failures = 0
             emit(self.session_id, "emergency_escalation", emergency_category=self._emergency, source="model")
             return TurnResult(reply, mode, 0, emergency=self._emergency, tool_calls=calls)
         if not reply:
             return await self._degraded("empty_reply", completed_before, calls)
+        self.llm_failures = 0  # only now: repeated empty replies must reach the handoff too
         reply = self._no_question_if_ending(reply, completed_before)
         pending = self.state.pending
         read_back = pending is not None and pending.turn == self.state.turn and reply == pending.read_back
@@ -222,7 +248,8 @@ class ConversationEngine:
                 self.session_id, "llm_call", round=round_no, latency_ms=t["ms"], model=self.provider.model,
                 stop_reason=turn.stop_reason, **turn.usage,
             )
-            self.history.append({"role": "assistant", "content": turn.content})
+            if turn.content:  # the API rejects every later request if an empty message is kept
+                self.history.append({"role": "assistant", "content": turn.content})
             if turn.stop_reason == "refusal":
                 raise LLMUnavailable("refusal")
             if not turn.tool_calls:
@@ -257,7 +284,9 @@ class ConversationEngine:
                 return script
 
             # A recorded handoff ends the call with the app's closing (CP9).
-            if self.state.transferred and not any(c["ok"] and c["tool"] in ANSWER_TOOLS for c in calls):
+            if self.state.transferred and not self._answer_owed and not any(
+                c["ok"] and c["tool"] in ANSWER_TOOLS for c in calls
+            ):
                 closing = " ".join([*self.state.notes_for_caller, AFTER_TRANSFER])
                 self.history.append({"role": "assistant", "content": closing})
                 return closing
@@ -276,6 +305,8 @@ class ConversationEngine:
             # from validated data, so what they confirm is exactly what executes.
             read_back = self._new_proposal()
             if read_back:
+                used = {c["tool"] for c in calls if c["ok"]} & ANSWER_TOOLS
+                self._unspoken = used - LOOKUPS_FOR.get(self.state.pending.kind, set())
                 self.history.append({"role": "assistant", "content": read_back})
                 emit(self.session_id, "read_back_spoken", operation_id=self.state.pending.id, kind=self.state.pending.kind)
                 return read_back
@@ -305,9 +336,13 @@ class ConversationEngine:
                 f"I'm sorry, I'm having trouble on my end, and I couldn't confirm whether your "
                 f"{CHANGE_LABELS.get(unknown, 'change')} went through. If you'd like, ask me to check again in a moment."
             )
+        elif self.state.transferred:  # recorded earlier in this turn: once is enough
+            reply = AFTER_TRANSFER
         elif self.llm_failures >= MAX_LLM_FAILURES:
-            await self._record_failure_handoff(kind)
-            reply = SORRY_HANDOFF
+            recorded = await self._record_failure_handoff(kind)
+            reply = SORRY_HANDOFF if recorded else SORRY_NO_HANDOFF
+            if not recorded:
+                self._after_end = SORRY_NO_HANDOFF
         else:
             reply = SORRY_RETRY
         reply = self._no_question_if_ending(reply, completed_before)
@@ -356,9 +391,10 @@ class ConversationEngine:
             # A final assistant turn that we are replacing: add a user marker so roles alternate cleanly.
             self.history.append({"role": "user", "content": "(The previous reply was not delivered.)"})
 
-    async def _record_failure_handoff(self, kind: str) -> None:
+    async def _record_failure_handoff(self, kind: str) -> bool:
         # System-initiated: the assistant can't continue, so the caller can't
-        # be asked first. The fixed reply (SORRY_HANDOFF) asks no question.
+        # be asked first. The fixed replies ask no question. Returns whether
+        # staff will see it: the caller must not be promised a follow-up otherwise.
         res = await self.executor.record_handoff(
             reason="repeated_failure",
             caller_intent="unknown (assistant unavailable)",
@@ -366,10 +402,21 @@ class ConversationEngine:
             extra_steps=(f"llm_failure: {kind}",),
         )
         if not res.get("ok"):
-            # Even the handoff failed: still end the call, the caller has been told to expect follow-up.
-            self.state.mark_transferred()
+            self.state.mark_transferred()  # ends the call all the same
+        return bool(res.get("ok"))
 
 
+_NOTE_START = re.compile(
+    r"^\W*(need|ask|check|verify|confirm|collect|get|find|search|look|call|use|offer|propose|first|next|then|now|must|"
+    r"should|wait|plan|note|todo|caller|user|identity|verification)\b",
+    re.I,
+)
+# Something the caller may be waiting to hear.
+_FACT = re.compile(
+    r"\d|\b(dr|doctor|noon|midnight|today|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)days?|january|february|march|"
+    r"april|june|july|august|september|october|november|december)\b",
+    re.I,
+)
 _ADDRESSED = re.compile(
     r"\b(you|your|you'?re|i|i'?m|i'?d|i'?ll|i'?ve|we|we'?re|our|us|sure|okay|ok|yes|no|hi|hello|thanks|thank|sorry|"
     r"of course|certainly|absolutely|happy|glad|welcome|great|alright|all right)\b",
@@ -383,10 +430,14 @@ def strip_planning_note(text: str) -> str:
     At low effort the model occasionally writes a terse note to itself as the
     first paragraph. The prompt prevents this almost always (0/12 vs 12/12 in a
     live probe); this is the deterministic backstop. Only a short first
-    paragraph that addresses nobody is removed, and only when a reply follows.
+    paragraph that starts like a note, addresses nobody and holds no fact is
+    removed, and only when a reply follows: a note spoken by mistake is odd, but
+    an answer dropped by mistake is lost.
     """
     first, sep, rest = text.partition("\n\n")
-    if not sep or not rest.strip() or len(first.split()) > 15 or _ADDRESSED.search(first):
+    if not sep or not rest.strip() or len(first.split()) > 15:
+        return text
+    if not _NOTE_START.search(first) or _ADDRESSED.search(first) or _FACT.search(first):
         return text
     return rest.strip()
 

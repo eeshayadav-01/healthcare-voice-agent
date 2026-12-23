@@ -14,6 +14,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 from difflib import SequenceMatcher
@@ -32,8 +33,10 @@ _TITLES = {"dr", "doctor", "mr", "mrs", "ms", "miss"}
 
 
 def normalize_name(value: str) -> str:
-    """Lowercase, drop punctuation and titles: "Dr. Priya Patel" -> "priya patel"."""
-    tokens = re.sub(r"[^a-z\s]", " ", value.lower().replace("'", "")).split()
+    """Lowercase, drop accents, punctuation and titles: "Dr. José O'Brien" -> "jose obrien"."""
+    plain = unicodedata.normalize("NFKD", value.lower().replace("\u2019", "'"))
+    plain = "".join(c for c in plain if not unicodedata.combining(c))
+    tokens = re.sub(r"[^a-z\s]", " ", plain.replace("'", "")).split()
     return " ".join(t for t in tokens if t not in _TITLES)
 
 
@@ -205,7 +208,9 @@ class ClinicService:
         provider_id: int | None = None,
         part_of_day: PartOfDay = "any",
         limit: int = 5,
+        earliest_time: str | None = None,
     ) -> dict:
+        """Open slots, earliest first. `earliest_time` ("16:00", clinic time) applies to each day."""
         if end_date < start_date:
             raise ClinicError(ErrorCode.VALIDATION_ERROR, "end_date is before start_date.")
         if (end_date - start_date).days > MAX_SEARCH_DAYS:
@@ -232,6 +237,8 @@ class ClinicService:
         slots = [s for s in slots if not closure_on(_local(s["start_utc"]).date())]
         if part_of_day != "any":
             slots = [s for s in slots if (_local(s["start_utc"]).hour < 12) == (part_of_day == "morning")]
+        if earliest_time is not None:
+            slots = [s for s in slots if f"{_local(s['start_utc']):%H:%M}" >= earliest_time]
         first_day = max(start_date, window_start.astimezone(CLINIC_TZ).date())
         closed = [
             {"date": d.isoformat(), "spoken": spoken_day(d), "name": name}

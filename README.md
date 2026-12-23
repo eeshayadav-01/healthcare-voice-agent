@@ -19,7 +19,7 @@ immediate 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 592, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 644, no API key and no network (`uv run pytest`) |
 | Live end-to-end scenarios | 15 against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
 
@@ -129,7 +129,9 @@ uv run uvicorn --factory clinic_agent.backend.api:create_app --port 8000
 ## Demo script
 
 The demo database is seeded from today's date. "Day +2" means two business
-days after the seed date; appointments fall on business days only.
+days after the seed date; appointments fall on business days only. The schedule
+covers two weeks. If it has run out when the app starts, two new weeks are added
+from that day and existing records are kept.
 
 | Say | What it shows |
 |---|---|
@@ -158,7 +160,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 592 deterministic tests, no API calls
+uv run pytest                          # 644 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 15 live scenarios (costs money; logs spend)
 ```
 

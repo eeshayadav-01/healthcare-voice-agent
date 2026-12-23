@@ -29,9 +29,11 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from clinic_agent.agent.engine import ConversationEngine
 from clinic_agent.agent.factory import build_engine, build_provider
@@ -104,6 +106,29 @@ class FaultSwitch(httpx.AsyncBaseTransport):
             await asyncio.sleep(SLOW_FAULT_S)
             return await self.inner.handle_async_request(request)
         raise httpx.ConnectError("simulated backend outage", request=request)
+
+
+def _foreign(headers: Headers) -> bool:
+    """True when a browser says the request comes from another site's page."""
+    origin = headers.get("origin")
+    return origin is not None and urlsplit(origin).netloc != headers.get("host")
+
+
+class SameSiteOnly:
+    """Refuses requests that change something when another site's page sends them.
+
+    Browsers let any page POST here, so without this a site the user happens to
+    visit could reset the demo. (The WebSocket makes the same check itself.)
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD", "OPTIONS") and _foreign(Headers(scope=scope)):
+            await JSONResponse({"detail": "Requests from other sites are refused."}, 403)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
 
 
 def _label(group: BaseExceptionGroup) -> str:
@@ -180,6 +205,7 @@ def create_web_app(
     sessions: dict[str, Session] = {}
 
     app = FastAPI(title="Sunrise Family Clinic voice receptionist (demo)")
+    app.add_middleware(SameSiteOnly)
     if settings.expose_backend:
         # Debugging only: no authentication, and it trusts any patient_id.
         app.mount("/clinic", backend)  # inspect the mock backend at /clinic/docs
@@ -303,10 +329,8 @@ def create_web_app(
     async def listen(ws: WebSocket, session_id: str) -> None:
         """Hears one caller turn (see listening.py)."""
         s = sessions.get(session_id)
-        origin = ws.headers.get("origin")
         # Browsers let any site open a WebSocket to this one, so check who is asking.
-        foreign = origin is not None and urlsplit(origin).netloc != ws.headers.get("host")
-        if s is None or foreign or s.engine.state.transferred:
+        if s is None or _foreign(ws.headers) or s.engine.state.transferred:
             await ws.close()  # before accept: refuses the connection
             return
         s.last_used = time.monotonic()

@@ -36,7 +36,8 @@ TOOL_DESCRIPTIONS = {
     ),
     "find_slots": (
         "Search real open appointment slots. Dates are YYYY-MM-DD in clinic local time, range at most 31 days. "
-        "Optionally filter by provider name (as the caller said it) and morning/afternoon. Only offer times "
+        "Optionally filter by provider name (as the caller said it) and morning/afternoon. It lists only the "
+        "earliest few matches, so for a particular time (\"around 4\") set earliest_time. Only offer times "
         "returned by this tool. If the provider is ambiguous, ask the caller which candidate they mean. Holiday "
         "closures in the range are listed in closed_days."
     ),
