@@ -200,6 +200,12 @@ class SessionState:
         self.log("operation_presented", operation_id=op.id)
         return True
 
+    def retract_presented(self) -> None:
+        """The read-back is being spoken (again), so an earlier delivery report no longer counts."""
+        op = self.pending
+        if op is not None and op.turn == self.turn and op.authorized_turn is None:
+            op.presented = False
+
     def take_pending(self) -> PendingOperation:
         """Remove the pending identity check or handoff once it has been carried out; settle() says how it went."""
         assert self.pending is not None

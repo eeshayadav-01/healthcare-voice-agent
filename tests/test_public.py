@@ -278,6 +278,39 @@ async def test_reset_touches_only_the_visitors_own_data_and_calls(make, tmp_path
         assert (await two.get(f"/api/sessions/{b}/state")).status_code == 200
 
 
+async def test_reset_stops_a_turn_that_is_running(make, monkeypatch):
+    script = [[("list_providers", {})], "never said"]
+    asked, answer, complete = asyncio.Event(), asyncio.Event(), Live.complete
+
+    async def slow(self, *args):
+        asked.set()
+        await answer.wait()
+        return await complete(self, *args)
+
+    monkeypatch.setattr(Live, "complete", slow)
+    async with client(make(script)) as c:
+        turn = asyncio.create_task(say(c, await start(c), "Who works there?"))
+        await asked.wait()
+        await c.post("/api/reset")
+        answer.set()
+        await turn
+    assert script == ["never said"]
+
+
+async def test_a_long_call_keeps_its_visitors_data(make, tmp_path, monkeypatch):
+    now = [time.monotonic()]
+    monkeypatch.setattr(visitors.time, "monotonic", lambda: now[0])
+    app = make()
+    async with client(app) as one, client(app, "203.0.113.2") as two:
+        sid = await start(one)
+        [mine] = databases(tmp_path)
+        now[0] += visitors.DATA_TTL_S * 0.6
+        await say(one, sid, "I'm having chest pain right now.")
+        now[0] += visitors.DATA_TTL_S * 0.6
+        await start(two)
+        assert mine in databases(tmp_path)
+
+
 async def test_the_cookie_is_random_and_cannot_be_chosen(make):
     async with client(make()) as c:
         r = await c.post("/api/sessions", headers={"Cookie": f"{visitors.COOKIE}=chosen-by-someone-else"})

@@ -54,10 +54,11 @@ class _Ended(Exception):
 
 class Listener:
     def __init__(
-        self, line: CallerLine, flux: FluxConnection, asked: str, confirming: bool, still_wanted: Callable[[], bool]
+        self, line: CallerLine, flux: FluxConnection, asked: str, confirming: bool, still_wanted: Callable[[], bool],
+        turn_heard: Callable[[], None] = lambda: None,
     ) -> None:
         self.line, self.flux, self.asked, self.confirming = line, flux, asked, confirming
-        self.still_wanted = still_wanted
+        self.still_wanted, self.turn_heard = still_wanted, turn_heard
         self.audio_bytes = 0
 
     async def run(self) -> str:
@@ -109,20 +110,20 @@ class Listener:
             if event.get("type") != "TurnInfo":
                 continue
             if not transcript:
-                if event["event"] == "EndOfTurn" and deadline is None:  # it was nothing after all
+                if event.get("event") == "EndOfTurn" and deadline is None:  # it was nothing after all
                     deadline = loop.time() + hold if held else silence
                 continue
             text = f"{held} {transcript}".strip()
             changed, heard = text != heard, text
             if words := event.get("words"):
                 speech_end = words[-1].get("end")
-            if event["event"] == "EndOfTurn":
+            if event.get("event") == "EndOfTurn":
                 held = text
                 hold = hold_seconds(held, self.asked, confirming=self.confirming)
                 if not hold:
                     await self._send_turn(held, speech_end)
                 deadline = loop.time() + hold
-            elif event["event"] == "StartOfTurn":
+            elif event.get("event") == "StartOfTurn":
                 deadline, unmarked = None, False
             elif deadline is not None and changed:  # words outside any turn
                 if held:
@@ -138,6 +139,7 @@ class Listener:
         message: dict = {"type": "turn", "text": text}
         if speech_end is not None:
             message["endpointing_ms"] = max(0, round((self.audio_bytes / BYTES_PER_S - speech_end) * 1000))
+        self.turn_heard()
         await self._send(message)
         raise _Ended("turn")
 

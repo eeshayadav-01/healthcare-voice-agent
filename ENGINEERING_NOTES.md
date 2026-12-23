@@ -1198,6 +1198,24 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
   The other hides the page's disconnect from the listener, and changes nothing: the next read fails
   and ends the listening in the same way.
 
+**After the review of PR #9 (2026-12-23, tested offline only).** The move itself changed nothing, but
+the review found rules that only the page's JavaScript kept, or that a phone transport could get around:
+- **A yes over the read-back confirms nothing.** Words from a listener that opened before the read-back
+  was reported as heard interrupt it. A transport reports the delivery first, then listens.
+- **Any interruption cancels the read-back,** with or without its id. A delivery reported before the
+  speech starts no longer counts, and without a screen (`screen=False`) a read-back must be spoken.
+- **Emergencies** are answered even after a handoff, and spoken even at the spending cap, once per call.
+  Without a screen, a limit is announced by a spoken reply that says to call 911 in an emergency. Nothing
+  more is listened to after that.
+- **Cancelling** `speak()` or `listen()` settles the money set aside. Cancelling `say()` stops the waiting,
+  not the turn, so a change being saved is still reported truthfully.
+- **A call that is over** can't be claimed or listened to. A bug in a transport is no longer logged as a
+  hang-up, an unreadable Deepgram message is an ordinary failure, and `budget` must be passed explicitly.
+- **Front desk.** The model could say it was passing a caller on with nothing recorded. The engine now
+  holds such a reply back, asks the model once to put it right, and otherwise says that nothing was passed
+  on. The prompt, the no-appointments message and two FAQ answers were reworded. The published text
+  evaluation was run before these wording changes.
+
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`. Outside public
   mode a burst of new sessions can still evict live ones (cap of 50, oldest first).

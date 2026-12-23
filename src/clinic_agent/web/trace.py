@@ -67,6 +67,7 @@ _FIELDS: dict[str, tuple[str, ...]] = {
     "handoff_failed": ("outcome_unknown",),
     "planning_note_stripped": (),
     "closing_replaced": (),
+    "handoff_claim_stopped": (),
     "listening_ended": ("reason", "error_type", "audio_seconds"),
     "speech_requested": ("characters",),
     "speech_failed": ("error_type",),

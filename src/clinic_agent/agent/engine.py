@@ -71,6 +71,12 @@ LOOKUPS_FOR = {
     "reschedule": {"find_slots", "get_appointments", "list_providers"},
     "cancel": {"get_appointments"},
 }
+# The model said staff were told, and they were not. It gets one chance to put that right.
+CLAIM_NOTE = (
+    "(System note: that reply was not spoken, because it says the caller is being passed to staff and nothing has been "
+    "recorded. To offer or make a handoff, call transfer_to_staff. Otherwise reply again without saying so.)"
+)
+NOTHING_PASSED_ON = "I haven't passed anything to our front desk staff yet. Would you like me to do that?"
 EMPTY_INPUT = "Sorry, I didn't catch that. Could you say it again?"
 # Tool results for a turn cut short (review finding 8: a commit may have landed).
 INTERRUPTED_UNKNOWN = (
@@ -154,6 +160,9 @@ class ConversationEngine:
             self.state.invalidate_pending("interrupted")
             self._cancel_note = "interrupted"
 
+    def speech_started(self) -> None:
+        self.state.retract_presented()
+
     def hang_up(self) -> None:
         """The caller is gone. A turn in progress finishes the step it is on (perhaps
         saving a change the caller said yes to), but calls the model no more."""
@@ -177,6 +186,10 @@ class ConversationEngine:
     async def _handle(self, text: str) -> TurnResult:
         mode = self.provider.mode
         if self.state.transferred:
+            if emergency := guardrails.detect_emergency(text):  # answered even after the goodbye
+                self.state.flag_emergency(emergency.category)
+                emit(self.session_id, "emergency_escalation", emergency_category=emergency.category)
+                return TurnResult(emergency.reply, mode, 0, ended=True, emergency=emergency.category)
             return TurnResult(self._after_end, mode, 0, ended=True)
         # Every caller turn, even an empty one, ends the window in which the
         # previous read-back can be confirmed.
@@ -256,6 +269,7 @@ class ConversationEngine:
         return None
 
     async def _tool_loop(self, calls: list[dict]) -> str:
+        corrected = False
         for round_no in range(1, MAX_TOOL_ROUNDS + 1):
             if self._hung_up:
                 raise _HungUp
@@ -275,7 +289,16 @@ class ConversationEngine:
                 spoken = strip_planning_note(turn.text)
                 if spoken != turn.text:
                     emit(self.session_id, "planning_note_stripped", round=round_no)
-                return spoken
+                if self.state.transferred or not guardrails.claims_handoff(spoken):
+                    return spoken
+                # A recorded handoff ends the call, so here nothing has been passed on.
+                emit(self.session_id, "handoff_claim_stopped", round=round_no)
+                self.history.append({"role": "user", "content": CLAIM_NOTE})
+                if corrected:
+                    self.history.append({"role": "assistant", "content": NOTHING_PASSED_ON})
+                    return NOTHING_PASSED_ON
+                corrected = True
+                continue
 
             results = []
             for call in turn.tool_calls:

@@ -70,10 +70,10 @@ class DailyBudget:
     def has_room(self, usd: float) -> bool:
         return self.spent() + usd <= self.cap_usd
 
-    def hold(self, usd: float) -> Hold | None:
-        """Set `usd` aside, or None if the cap might be passed."""
+    def hold(self, usd: float, past_cap: bool = False) -> Hold | None:
+        """Set `usd` aside, or None if the cap might be passed. `past_cap` is for emergency messages only."""
         day = self._today()
-        if self._total(day) + usd > self.cap_usd:
+        if not past_cap and self._total(day) + usd > self.cap_usd:
             return None
         self._add(day, usd)
         self._held[day] = self._held.get(day, 0.0) + usd

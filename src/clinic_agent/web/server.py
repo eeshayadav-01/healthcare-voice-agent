@@ -178,7 +178,10 @@ class BrowserLine:
         self._ws = ws
 
     async def receive(self) -> bytes | None:
-        message = await self._ws.receive()
+        try:
+            message = await self._ws.receive()
+        except (WebSocketDisconnect, RuntimeError):  # already gone
+            return None
         return None if message["type"] == "websocket.disconnect" else message.get("bytes") or b""
 
     async def send(self, message: dict) -> None:

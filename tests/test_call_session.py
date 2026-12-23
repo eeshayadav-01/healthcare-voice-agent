@@ -15,7 +15,8 @@ from clinic_agent import pricing
 from clinic_agent.backend.api import create_app
 from clinic_agent.backend.db import connect
 from clinic_agent.backend.seed import reset_database
-from clinic_agent.call_session import CallRefused, CallSession
+from clinic_agent import call_session
+from clinic_agent.call_session import SPOKEN_LIMIT, CallRefused, CallSession
 from clinic_agent.config import Settings
 from clinic_agent.tools.client import ClinicClient
 from clinic_agent.web import listening, visitors
@@ -52,7 +53,7 @@ def new_call(app, faq, clock, script, deepgram):
         provider = Live([])
         provider.script = script
         client = ClinicClient(httpx.AsyncClient(transport=httpx.ASGITransport(app=backend), base_url="http://clinic.local"))
-        return CallSession(provider, client, faq, clock, **{"deepgram": deepgram, **options})
+        return CallSession(provider, client, faq, clock, **{"deepgram": deepgram, "budget": None, **options})
 
     return build
 
@@ -417,3 +418,285 @@ async def test_calls_share_nothing(new_call, script, tmp_path, clock):
     assert booked(paths[0]) == booked(paths[1]) - 1
     assert one.summary()["verified_as"] == "Maria" and two.summary()["verified_as"] is None
     assert one.trace.turn == 4 and two.trace.turn == 0
+
+
+# ------------------------------------------- found in the review of PR #9
+
+
+async def ticks(until):
+    async with asyncio.timeout(3):
+        while not until():
+            await asyncio.sleep(0)
+
+
+async def test_a_yes_spoken_over_the_read_back_confirms_nothing(new_call, script, deepgram, conn):
+    call, before, flux, line = new_call(), booked_count(conn), deepgram.flux, Line(AUDIO)
+    op, reply = await propose_cancel(call, script)
+    audio = await call.speak(reply.id)
+    listening_ = asyncio.create_task(hear(call, line))
+    await ticks(lambda: flux.audio)
+    flux.hears(end("yes"))
+    assert await listening_ == "turn"
+    async for _ in audio:
+        pass
+    assert not call.delivered(op)  # it did play to the end, but the caller had already answered
+    assert await try_to_confirm(call, script, op) == "STALE_CONFIRMATION"
+    assert booked_count(conn) == before
+
+
+async def test_a_delivery_reported_just_before_the_early_yes_arrives_does_not_save_it(new_call, script, deepgram, conn):
+    call, before, flux, line = new_call(), booked_count(conn), deepgram.flux, Line(AUDIO)
+    op, reply = await propose_cancel(call, script)
+    listening_ = asyncio.create_task(hear(call, line))
+    await ticks(lambda: flux.audio)
+    await play(call, reply)
+    assert call.delivered(op)
+    flux.hears(end("yes"))
+    await listening_
+    assert await try_to_confirm(call, script, op) == "STALE_CONFIRMATION"
+    assert booked_count(conn) == before
+
+
+async def test_a_yes_heard_after_the_read_back_counts(new_call, script, deepgram, conn):
+    call, before, flux, line = new_call(), booked_count(conn), deepgram.flux, Line(AUDIO)
+    op, reply = await propose_cancel(call, script)
+    await play(call, reply)
+    assert call.delivered(op)
+    flux.hears(end("yes"))
+    assert await hear(call, line) == "turn"
+    assert await try_to_confirm(call, script, op, line.sent[-1]["text"]) is None
+    assert booked_count(conn) == before - 1
+
+
+@pytest.mark.parametrize("said", [None, "op_unknown"])
+async def test_an_interruption_without_the_right_id_still_cancels_the_read_back(new_call, script, conn, said):
+    call, before = new_call(), booked_count(conn)
+    op, reply = await propose_cancel(call, script)
+    await play(call, reply)
+    call.interrupted(said)
+    assert not call.delivered(op)
+    assert await try_to_confirm(call, script, op) == "STALE_CONFIRMATION"
+    assert booked_count(conn) == before
+
+
+async def test_a_late_interruption_report_leaves_the_next_read_back_alone(new_call, script):
+    call = new_call()
+    old, _ = await propose_cancel(call, script)
+    script += [[("cancel_appointment", {"appointment_id": 1})]]
+    result, _ = await call.say("wait, which one? cancel it", "voice")
+    call.interrupted(old)
+    async with call.lock:  # a turn is running: this is about the reply before it
+        call.interrupted(None)
+    assert call.delivered(result.awaiting_confirmation)
+
+
+async def test_an_interruption_also_drops_a_spelling_question(new_call):
+    call = new_call()
+    call.engine._offered_spelling = ["noah"]
+    call.interrupted(None)
+    assert call.engine._offered_spelling == []
+
+
+async def test_a_delivery_report_must_name_its_read_back(new_call, script):
+    call = new_call()
+    await propose_cancel(call, script)
+    assert not call.delivered(None) and not call.engine.state.pending.presented
+
+
+async def test_a_delivery_reported_before_the_speech_does_not_count(new_call, script, conn):
+    call, before = new_call(), booked_count(conn)
+    op, reply = await propose_cancel(call, script)
+    assert call.delivered(op)  # shown on the page
+    audio = await call.speak(reply.id)  # then spoken, and cut off
+    await anext(audio)
+    await audio.aclose()
+    assert await try_to_confirm(call, script, op) == "STALE_CONFIRMATION"
+    assert booked_count(conn) == before
+
+
+async def test_without_a_screen_a_read_back_must_be_spoken(new_call, script):
+    call = new_call(screen=False)
+    script += [[("verify_patient", MARIA_1)]]
+    result, reply = await call.say("Maria Garcia, March 14 1985", "voice")
+    assert not call.delivered(result.awaiting_confirmation)
+    await play(call, reply)
+    assert call.delivered(result.awaiting_confirmation)
+
+
+async def test_at_the_cap_an_emergency_is_spoken_once(new_call, deepgram, budget):
+    call = new_call(budget=budget)
+    budget.hold(2.0).settle(2.0)
+    _, reply = await call.say(EMERGENCY, "voice")
+    assert await play(call, reply) and "911" in deepgram.spoken[0]
+    assert budget.spent() > 2.0 and set_aside(budget) == pytest.approx(0)
+    _, again = await call.say(EMERGENCY, "voice")
+    assert (await refused(call.speak(again.id))).reason == "no_voice"  # or it could be used to keep spending
+
+
+@pytest.mark.parametrize("found_by", ["listen", "say"])
+async def test_without_a_screen_a_limit_is_announced_with_what_to_do_in_an_emergency(new_call, deepgram, budget, found_by):
+    call = new_call(budget=budget, screen=False)
+    budget.hold(2.0).settle(2.0)
+    if found_by == "listen":
+        await hear(call, Line())
+    else:
+        await refused(call.say("What are your hours?", "voice"))
+    assert call.reply.text == SPOKEN_LIMIT and "911" in SPOKEN_LIMIT
+    assert await play(call, call.reply)
+
+
+async def test_an_emergency_after_a_handoff_is_answered_and_spoken(new_call, script, deepgram):
+    call = new_call()
+    script += [[("transfer_to_staff", {"reason": "caller_requested", "caller_intent": "billing", "outstanding_issue": "bill"})]]
+    await call.say("I want to talk to a person about my bill", "voice")
+    result, reply = await call.say(EMERGENCY, "voice")
+    assert result.emergency and result.ended and "911" in reply.text
+    assert await play(call, reply)
+
+
+@pytest.mark.parametrize("finish", ["hang_up", "drop"])
+async def test_a_call_that_is_over_cannot_be_listened_to(new_call, deepgram, budget, finish):
+    call, line = new_call(budget=budget), Line(AUDIO)
+    getattr(call, finish)()
+    assert call.claim_listening() is None
+    assert await call.listen(line, None) == "refused"
+    assert deepgram.connections == [] and budget.spent() == 0
+
+
+async def test_cancelling_speech_before_its_first_sound_settles_the_hold(new_call, deepgram, budget, monkeypatch):
+    call, asked = new_call(budget=budget), asyncio.Event()
+
+    async def silent(words):
+        asked.set()
+        await asyncio.Event().wait()
+        yield b""
+
+    monkeypatch.setattr(deepgram, "speak", silent)
+    task = asyncio.create_task(call.speak(call.reply.id))
+    await asked.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert set_aside(budget) == pytest.approx(0) and budget.spent() > 0  # it may be billed
+
+
+def listening_events(call):
+    return [e for e in call.trace.timeline()["events"] if e["event"] == "listening_ended"]
+
+
+async def test_cancelling_listening_settles_and_records_it(new_call, deepgram, budget):
+    call, flux = new_call(budget=budget), deepgram.flux
+    task = asyncio.create_task(hear(call, Line(AUDIO)))
+    await ticks(lambda: flux.audio)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert set_aside(budget) == pytest.approx(0) and budget.spent() == pytest.approx(pricing.listening_usd(1))
+    assert call._hearing == set() and [e["reason"] for e in listening_events(call)] == ["closed"]
+
+
+async def test_a_bug_in_a_transport_is_not_taken_for_a_hang_up(new_call, budget):
+    call, line = new_call(budget=budget), Line()
+
+    async def broken():
+        raise RuntimeError("a bug")
+
+    line.receive = broken
+    with pytest.raises(ExceptionGroup):
+        await hear(call, line)
+    assert set_aside(budget) == pytest.approx(0)
+    assert [(e["reason"], e["error_type"]) for e in listening_events(call)] == [("error", "unexpected")]
+
+
+async def test_a_cancelled_turn_still_finishes_and_tells_the_truth(new_call, script, conn, monkeypatch):
+    call, before = new_call(), booked_count(conn)
+    op, reply = await propose_cancel(call, script)
+    await play(call, reply)
+    call.delivered(op)
+    client = call.engine.executor.client
+    cancel, saved, answer = client.cancel, asyncio.Event(), asyncio.Event()
+
+    async def slow(**details):
+        done = await cancel(**details)
+        saved.set()
+        await answer.wait()
+        return done
+
+    monkeypatch.setattr(client, "cancel", slow)
+    script += [[("confirm_operation", {"operation_id": op})], "That's cancelled.", "Yes, it's cancelled."]
+    task = asyncio.create_task(call.say("yes", "voice"))
+    await saved.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert call.summary()["turn_in_progress"]
+    waiting = asyncio.create_task(call.say("did that go through?", "voice"))  # waits for the turn that is running
+    answer.set()
+    await waiting
+    assert booked_count(conn) == before - 1 and op in call.engine.state.completed
+    assert "nothing was changed" not in str(call.engine.history[-2:])
+
+
+async def test_a_turn_cancelled_while_it_waits_is_not_taken(new_call, script):
+    call = new_call()
+    script += ["never said"]
+    async with call.lock:
+        task = asyncio.create_task(call.say("hello", "voice"))
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert script == ["never said"] and not call.lock.locked()
+
+
+async def test_two_requests_for_the_same_speech_pay_once(new_call, deepgram, budget):
+    call = new_call(budget=budget)
+    got = await asyncio.gather(call.speak(call.reply.id), call.speak(call.reply.id), return_exceptions=True)
+    assert [type(g) for g in got].count(CallRefused) == 1 and len(deepgram.spoken) == 1
+
+
+async def test_speech_cut_off_closes_the_request_to_deepgram(new_call, deepgram, monkeypatch):
+    call, kept, speak = new_call(), [], deepgram.speak
+    monkeypatch.setattr(deepgram, "speak", lambda words: kept.append(speak(words)) or kept[0])  # not left to the garbage collector
+    audio = await call.speak(call.reply.id)
+    await anext(audio)
+    await audio.aclose()
+    assert deepgram.speech_closed == 1
+
+
+async def test_listening_refused_at_a_limit_gives_the_money_back(new_call, budget):
+    call = new_call(budget=budget)
+    call.started = time.monotonic() - visitors.MAX_CALL_S - 1
+    await hear(call, Line())
+    assert budget.spent() == 0 == set_aside(budget)
+
+
+async def test_the_listener_knows_when_a_yes_or_no_is_expected(new_call, script, deepgram, monkeypatch):
+    seen = []
+
+    class Watched(listening.Listener):
+        def __init__(self, *args, **options):
+            seen.append(options["confirming"])
+            super().__init__(*args, **options)
+
+    monkeypatch.setattr(call_session, "Listener", Watched)
+    call = new_call()
+    deepgram.flux.hears(end("no"))
+    await hear(call, Line())
+    op, _ = await propose_cancel(call, script)
+    call.delivered(op)
+    deepgram.flux.hears(end("no"))
+    await hear(call, Line())
+    assert seen == [False, True]
+
+
+async def test_listening_keeps_the_call_in_use(new_call):
+    call = new_call()
+    call.last_used = 0.0
+    call.claim_listening()
+    assert call.last_used > 0
+
+
+async def test_leaving_out_the_budget_is_an_error(faq, clock):
+    with pytest.raises(TypeError, match="budget"):
+        CallSession(Live([]), None, faq, clock)
