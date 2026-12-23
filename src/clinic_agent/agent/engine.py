@@ -266,6 +266,7 @@ class ConversationEngine:
                 emit(
                     self.session_id, "tool_call", tool=call.name, ok=res.get("ok"), code=code,
                     latency_ms=t["ms"], arg_keys=sorted(call.input),
+                    detail={"args": call.input, "result": res},
                 )
                 calls.append({"tool": call.name, "ok": bool(res.get("ok")), "code": code, "ms": t["ms"]})
                 results.append({

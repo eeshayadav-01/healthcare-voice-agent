@@ -1023,6 +1023,30 @@ during an outage the agent offered a callback it couldn't record (fixed, see §4
 and the live rerun `outage-callback`); after a failed verification it asks for
 the date of birth again (not fixed).
 
+### Portfolio checkpoint 2: session trace (2026-12-22, tested offline, no page yet)
+`web/trace.py` keeps a timeline of each call for the inspector that the new page
+will show. It listens to the events the engine, tools and server already report.
+- **`GET /api/sessions/{id}/trace?after=N`**: events with start and end times.
+  **`GET .../summary`**: completed actions, turns, length, latency, usage and
+  estimated cost. **`POST .../end`**: the caller hung up; the length is fixed and
+  later turns, listening and speech are refused.
+- **Allow-list, applied before anything is stored.** Dates of birth, phone numbers
+  and all internal ids are hidden, free text is replaced by its length, and an
+  argument is shown only if it looks as it should, because the model can put
+  anything anywhere. Names the caller gave are shown, unless they contain a month or
+  number word (a birthday can be spoken). The log is unchanged: tool
+  arguments and results go to the trace only. `GET .../state` no longer returns
+  raw events, which contained patient ids.
+- **Cost is an estimate** at the list prices in `pricing.py` (checked 2026-12-22),
+  from real usage: tokens, seconds of audio sent to be transcribed, and characters
+  sent to be spoken (Aura is priced by character, not by second). `missing` says
+  what it leaves out, such as failed model calls, whose tokens aren't reported.
+- Reading a trace or summary doesn't extend the session's 30 minutes.
+- *Limits:* the voice delay is measured and reported by the page, which names the
+  reply it timed. Traces are in
+  memory only, and hold the last 1,000 events; totals still count the older ones.
+  A turn cut off by hanging up still finishes on the server (`turn_in_progress`).
+
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a
   burst of new sessions can evict live ones (cap of 50, oldest first).

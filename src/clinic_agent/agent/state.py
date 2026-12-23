@@ -46,6 +46,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Literal
 
+from clinic_agent.observability import notify
+
 OperationKind = Literal["book", "reschedule", "cancel", "verify", "register", "handoff"]
 IDENTITY_KINDS = ("verify", "register")
 
@@ -312,3 +314,4 @@ class SessionState:
 
     def log(self, event: str, **data: object) -> None:
         self.events.append({"event": event, **data})
+        notify(self.session_id, event, data)

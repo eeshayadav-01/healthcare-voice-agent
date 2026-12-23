@@ -1019,6 +1019,7 @@ class ToolExecutor:
             # Never retryable: a handoff has no idempotency key, so a retry could save it twice.
             return error(res.code or ErrorCode.BACKEND_FAILURE, message, retryable=False)
         self.state.mark_transferred()
+        self.state.log("handoff_recorded")
         return {
             "ok": True,
             "status": "handoff_recorded",
