@@ -16,6 +16,7 @@ All data is synthetic. Nothing here is a HIPAA or medical-safety claim.
 Transports (thin)                 Conversation core                        Mock clinic system
 -----------------                 -----------------                        ------------------
 Browser voice UI (CP3) ──┐
+  via CallSession (T1),  │
   speech by Deepgram     │
 Text CLI (CP2)  ─────────┼──►  ConversationEngine (CP2)
 Live eval harness (CP4) ─┘       1. deterministic emergency/crisis check ── fixed script, no LLM
@@ -1177,6 +1178,43 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
   container, and scans the whole history for secrets. It has no API keys.
 - The secret scan found nothing in any commit.
 - MIT license, live link and screenshots in the README.
+
+### Phone checkpoint T1: shared call code (2026-12-23, tested offline and in Chrome with stand-ins)
+- **One path for every transport.** The rules of a call moved from the web routes to `CallSession`
+  (`call_session.py`): turns and reply ids, read-back delivery and interruption, speech, length and
+  turn limits, spending holds and hang-up. The routes in `web/server.py` look up the call, pass the
+  request on and turn `CallRefused` into an HTTP status.
+- **Listening takes audio from any source.** `Listener` needs a `CallerLine` with `receive()` and
+  `send()`; `BrowserLine` provides one for the page's WebSocket. The audio must be 16 kHz, 16-bit mono.
+- **The budget is applied inside `CallSession`,** so a new transport can't reach Claude or Deepgram
+  without setting money aside first.
+- **Still in the web server:** who may start a call (address limits, calls at once, room for a new
+  call), visitors' databases and the outage switch. `budget.py`, `visitors.py`, `trace.py` and
+  `listening.py` stay in `web/`, although `CallSession` uses them. Moving them would change many
+  imports and links for no change in behavior.
+- **No change for visitors.** The same scripted calls, in public and local mode, gave identical
+  responses, log events and spending totals before and after the move.
+- **Checked by breaking it:** 33 changes were made one at a time in a copy, and the tests noticed 32.
+  The other hides the page's disconnect from the listener, and changes nothing: the next read fails
+  and ends the listening in the same way.
+
+**After the review of PR #9 (2026-12-23, tested offline only).** The move itself changed nothing, but
+the review found rules that only the page's JavaScript kept, or that a phone transport could get around:
+- **A yes over the read-back confirms nothing.** Words from a listener that opened before the read-back
+  was reported as heard interrupt it. A transport reports the delivery first, then listens.
+- **Any interruption cancels the read-back,** with or without its id. A delivery reported before the
+  speech starts no longer counts, and without a screen (`screen=False`) a read-back must be spoken.
+- **Emergencies** are answered even after a handoff, and spoken even at the spending cap, once per call.
+  Without a screen, a limit is announced by a spoken reply that says to call 911 in an emergency. Nothing
+  more is listened to after that.
+- **Cancelling** `speak()` or `listen()` settles the money set aside. Cancelling `say()` stops the waiting,
+  not the turn, so a change being saved is still reported truthfully.
+- **A call that is over** can't be claimed or listened to. A bug in a transport is no longer logged as a
+  hang-up, an unreadable Deepgram message is an ordinary failure, and `budget` must be passed explicitly.
+- **Front desk.** The model could say it was passing a caller on with nothing recorded. The engine now
+  holds such a reply back, asks the model once to put it right, and otherwise says that nothing was passed
+  on. The prompt, the no-appointments message and two FAQ answers were reworded. The published text
+  evaluation was run before these wording changes.
 
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`. Outside public

@@ -76,13 +76,13 @@ entries:
     question: Can I get a prescription refill?
     keywords: [prescription, refill, medication, medicine, pharmacy, rx]
     answer: >-
-      Prescription refill requests are handled by our clinical staff. I can't process refills, but I can transfer you to staff.
+      Prescription refill requests are handled by our clinical staff. I can't process refills, but I can offer to pass your request to our staff.
 
   - id: test_results
     question: Can I get my lab or test results?
     keywords: [results, lab, labs, test, bloodwork, blood]
     answer: >-
-      Test results are shared by your provider or our clinical staff. I can't access results, but I can transfer you to staff.
+      Test results are shared by your provider or our clinical staff. I can't access results, but I can offer to pass your request to our staff.
 
   - id: languages
     question: What languages do you offer?

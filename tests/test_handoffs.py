@@ -12,7 +12,7 @@ import json
 import pytest
 
 from clinic_agent.agent import guardrails
-from clinic_agent.agent.engine import AFTER_TRANSFER, ConversationEngine
+from clinic_agent.agent.engine import AFTER_TRANSFER, NOTHING_PASSED_ON, ConversationEngine
 from clinic_agent.agent.llm import LLMUnavailable, ScriptedProvider
 
 from clinic_agent.tools.executor import HANDOFF_OFFER, HANDOFF_TOPIC
@@ -462,3 +462,47 @@ async def test_the_topic_question_starts_with_what_the_caller_must_hear(app, faq
     engine.state.caller_notes_turn = 1  # noted in the turn about to start
     res = await engine.handle("get me a person")
     assert res.reply == "Your booking was not made. " + HANDOFF_TOPIC
+
+
+# ------------------------------ saying staff were told when they were not (review of PR #9)
+
+
+@pytest.mark.parametrize(("text", "claim"), [
+    ("I'll send you to our front desk now, and they'll follow up.", True),
+    ("I've passed that on to our staff.", True),
+    ("Let me transfer you to the front desk.", True),
+    ("Someone will call you back.", True),
+    ("Would you like me to pass this to our front desk?", False),
+    ("I can pass your request to our front desk.", False),
+    ("If you'd like, I'll pass it to our staff.", False),
+    ("I couldn't pass your request to our staff.", False),
+    ("I'll send you a reminder.", False),
+])
+def test_claims_are_told_from_offers(text, claim):
+    assert guardrails.claims_handoff(text) is claim
+
+
+CLAIM = "I don't see any appointments. I'll send you to our front desk now."
+
+
+async def test_a_claim_with_nothing_recorded_is_not_spoken(app, faq, clock, conn):
+    engine, _ = make_engine(app, faq, clock, [CLAIM, "I don't see any appointments. Can I help with anything else?"])
+    res = await engine.handle("cancel my appointment")
+    assert res.reply == "I don't see any appointments. Can I help with anything else?" and handoffs(conn) == 0
+    assert_history_valid(engine.history)
+
+
+async def test_a_claim_can_be_put_right_with_a_real_offer(app, faq, clock, conn):
+    engine, provider = make_engine(app, faq, clock, [CLAIM, [("transfer_to_staff", TRANSFER)]])
+    res = await engine.handle("cancel my appointment")
+    assert res.reply.endswith(HANDOFF_OFFER) and handoffs(conn) == 0
+    engine.mark_delivered(res.awaiting_confirmation)
+    provider.script += [[("confirm_operation", {"operation_id": res.awaiting_confirmation})]]
+    assert (await engine.handle("yes")).ended and handoffs(conn) == 1
+
+
+async def test_a_repeated_claim_is_replaced_by_the_truth(app, faq, clock, conn):
+    engine, _ = make_engine(app, faq, clock, [CLAIM, CLAIM])
+    res = await engine.handle("cancel my appointment")
+    assert res.reply == NOTHING_PASSED_ON and handoffs(conn) == 0
+    assert_history_valid(engine.history)

@@ -8,7 +8,7 @@ import websockets
 from urllib.parse import parse_qs, urlsplit
 
 from clinic_agent import config
-from clinic_agent.deepgram import Deepgram, VoiceUnavailable
+from clinic_agent.deepgram import Deepgram, FluxConnection, VoiceUnavailable
 
 pytestmark = pytest.mark.anyio
 KEY = "test-key-not-real"
@@ -122,3 +122,13 @@ def test_the_key_comes_from_the_environment_and_is_not_printed(monkeypatch):
     assert settings.deepgram_api_key == KEY and KEY not in repr(settings) and KEY not in repr(Deepgram(KEY))
     monkeypatch.setenv("DEEPGRAM_API_KEY", "  ")
     assert config.load_settings().deepgram_api_key is None
+
+
+@pytest.mark.parametrize("message", ["not json", "[1, 2]"])
+async def test_a_message_that_cannot_be_read_is_a_failure_with_a_label(message):
+    class Socket:
+        async def recv(self):
+            return message
+
+    with pytest.raises(VoiceUnavailable, match="bad_message"):
+        await FluxConnection(Socket()).recv()

@@ -145,6 +145,28 @@ def is_handoff_request(text: str) -> bool:
     return any(re.search(p, t) for p in _HANDOFF)
 
 
+# ------------------------------------------- claims that staff were told
+
+# "I've passed that on", "I'll send you to our front desk", "they'll follow up with you". Offers don't
+# count: a question, or a sentence with "can", "could", "would" or "if".
+_TEAM = r"(?:front desk|front office|staff|team|someone|somebody|a person|a representative|receptionist|a nurse)"
+_SENDING = r"(?:pass|send|forward|transfer|connect|refer|hand|put|direct)"
+_SENT = r"(?:pass(?:ed|ing)|sen(?:t|ding)|forward(?:ed|ing)|transferr(?:ed|ing)|connect(?:ed|ing)|referr(?:ed|ing)|hand(?:ed|ing)|direct(?:ed|ing))"
+_CLAIM = re.compile(
+    rf"\b(?:i'll|i will|i'm going to|i am going to|let me|we'll|we will)\s+(?:\w+\s+)?{_SENDING}\b.*\b{_TEAM}\b"
+    rf"|\b(?:i've|i have|i'm|i am|we've|we have|has been|have been|is being)\s+(?:\w+\s+)?{_SENT}\b.*\b{_TEAM}\b"
+    rf"|^i {_SENT}\b.*\b{_TEAM}\b"
+    rf"|\b(?:{_TEAM}|they)(?: member| members)?(?:'ll| will)\s+(?:\w+\s+)?(?:follow up|call you|contact you|reach out|get back to you|be in touch)\b"
+)
+_NOT_A_CLAIM = re.compile(r"\?|\b(?:can|could|would|if|not|cannot|unable|nothing|no one|nobody|once|after|before)\b|n't\b")
+
+
+def claims_handoff(text: str) -> bool:
+    """True when a reply says that staff were told, or are about to be."""
+    t = text.lower().replace("\u2019", "'")
+    return any(_CLAIM.search(s) and not _NOT_A_CLAIM.search(s) for s in re.split(r"(?<=[.!?])\s+|;\s*|,?\s+but\s+", t))
+
+
 # Deliberately narrow: missing a topic costs the caller one short question,
 # while seeing one that isn't there ends the call without context for staff.
 _TOPIC = re.compile(

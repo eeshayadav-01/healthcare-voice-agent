@@ -47,6 +47,7 @@ const Timeline = (() => {
     handoff_failed: (e) => ["Message not recorded", e.outcome_unknown ? "it may or may not have arrived" : "the clinic system didn't take it", "bad"],
     planning_note_stripped: () => ["Model's note removed", "it wasn't meant for the caller"],
     closing_replaced: () => ["Closing replaced", "the last words must not ask a question"],
+    handoff_claim_stopped: () => ["Reply held back", "it said staff were told, but nothing was recorded"],
     listening_ended: (e) => (e.error_type ? ["Listening failed", e.error_type, "bad"] : null),
     speech_requested: (e) => ["Speech requested", `${count(e.characters)} characters`],
     speech_failed: (e) => ["Speech failed", e.error_type, "bad"],

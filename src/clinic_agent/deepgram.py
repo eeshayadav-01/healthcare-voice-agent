@@ -47,6 +47,10 @@ class FluxConnection:
             event = json.loads(await self._ws.recv())
         except websockets.ConnectionClosed:
             raise VoiceUnavailable("dropped") from None
+        except ValueError:
+            raise VoiceUnavailable("bad_message") from None
+        if not isinstance(event, dict):
+            raise VoiceUnavailable("bad_message")
         if event.get("type") == "Error":
             raise VoiceUnavailable("flux_error")
         return event

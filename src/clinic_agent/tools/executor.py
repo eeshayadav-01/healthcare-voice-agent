@@ -291,8 +291,8 @@ SAY_NO_APPOINTMENTS = "I don't see any upcoming appointments under the name and 
 NO_APPOINTMENTS = (
     "No upcoming appointments were found on this caller's record. Tell them only that you don't see any upcoming "
     "appointments under the name and date of birth they gave. Do not guess why: never say a booking failed, didn't "
-    "go through, was cancelled or may be under other details. If they believe they have one, offer to have the "
-    "front desk look into it."
+    "go through, was cancelled or may be under other details. If they believe they have one, call "
+    "transfer_to_staff: the system tells them this and asks whether they want the front desk to follow up."
 )
 NOT_ON_RECORD = (
     "That appointment is not among this caller's upcoming appointments. Call get_appointments and tell the caller "
