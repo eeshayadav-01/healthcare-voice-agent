@@ -8,15 +8,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
 import re
 from datetime import date
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from markdown_it import MarkdownIt
+from markupsafe import Markup
 
 from clinic_agent import turns
 from clinic_agent.agent import engine
-from clinic_agent.config import REPORT_PATH
+from clinic_agent.config import PROJECT_ROOT, REPORT_PATH
 from clinic_agent.tools import executor
 
 WEB = Path(__file__).parent
@@ -75,3 +78,50 @@ def architecture(backend_timeout_s: float) -> str:
 def evaluations() -> str:
     """Every number comes from data/evaluation_report.json, built by evals/build_report.py."""
     return _render("evaluations.html", r=json.loads(REPORT_PATH.read_text(encoding="utf-8")))
+
+
+# ------------------------------------------------------------------ case study
+
+CASE_STUDY = "docs/CASE_STUDY.md"
+# On GitHub these links open the page's source; here they open the page.
+SITE_PAGES = {"src/clinic_agent/web/pages/architecture.html": "/architecture", "src/clinic_agent/web/pages/evaluations.html": "/evaluations"}
+
+
+def heading_id(text: str) -> str:
+    """The anchor GitHub gives a heading, so links to a section work in both places."""
+    return re.sub(r"[^\w\- ]", "", text.strip().lower()).replace(" ", "-")
+
+
+def site_link(href: str) -> str:
+    """Links in the file are relative to docs/, for GitHub. Here they lead to a page or to GitHub."""
+    if href.startswith(("http", "#")):
+        return href
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(CASE_STUDY), href))
+    return SITE_PAGES.get(path) or repo(path)
+
+
+def case_study() -> str:
+    """docs/CASE_STUDY.md: a title, a subtitle, a byline, the short version, then numbered sections."""
+    text = (PROJECT_ROOT / CASE_STUDY).read_text(encoding="utf-8")
+    top, short, *rest = re.split(r"^## (?=.+$)", text, flags=re.M)
+    title, subtitle, byline = (part.strip() for part in top.removeprefix("# ").strip().split("\n\n"))
+    md = MarkdownIt("commonmark", {"html": False}).enable("table")
+    tokens = md.parse("".join(f"## {part}" for part in rest))
+    contents = []
+    for i, token in enumerate(tokens):
+        if token.type == "heading_open":
+            name = tokens[i + 1].content
+            token.attrSet("id", heading_id(name))
+            if token.tag == "h2":
+                contents.append((heading_id(name), name))
+        for child in token.children or []:
+            if child.type == "link_open":
+                child.attrSet("href", site_link(str(child.attrGet("href"))))
+    html = md.renderer.render(tokens, md.options, {})
+    # Wide tables scroll inside their own box on a phone, and can be reached by keyboard.
+    html = html.replace("<table>", '<div class="scroll" role="region" aria-label="Table" tabindex="0"><table>').replace("</table>", "</table></div>")
+    for n in range(html.count('aria-label="Table"')):
+        html = html.replace('aria-label="Table"', f'aria-label="Table {n + 1}"', 1)
+    heading, _, points = short.partition("\n")
+    return _render("case_study.html", title=title, subtitle=subtitle, byline=byline, short_title=heading,
+                   short=Markup(md.render(points)), contents=contents, article=Markup(html), source=CASE_STUDY)

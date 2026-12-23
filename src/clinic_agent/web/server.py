@@ -261,6 +261,10 @@ def create_web_app(
     def evaluations() -> HTMLResponse:
         return HTMLResponse(pages.evaluations(), headers=NO_CACHE)
 
+    @app.get("/case-study")
+    def case_study() -> HTMLResponse:
+        return HTMLResponse(pages.case_study(), headers=NO_CACHE)
+
     probe: LLMProvider = provider_factory()  # mode is fixed for the process lifetime
 
     @app.get("/api/config")

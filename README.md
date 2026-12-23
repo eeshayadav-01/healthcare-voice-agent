@@ -19,9 +19,10 @@ immediate 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 904, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 918, no API key and no network (`uv run pytest`) |
 | Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Live voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
+| Case study | [docs/CASE_STUDY.md](docs/CASE_STUDY.md): the decisions, the bugs, the results and the limits |
 | Decision records | [docs/adr](docs/adr/README.md): twelve decisions, why, and what each one costs |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
 
@@ -120,7 +121,8 @@ takes `"mode": "lose_response"` (the backend writes, then the response is
 lost) or `"slow"` (no answer before the 5 s timeout).
 
 The app also serves `/architecture` (a diagram, the life of one voice turn, and a card for
-each component) and `/evaluations` (every result with its date, sample and limits).
+each component), `/evaluations` (every result with its date, sample and limits) and
+`/case-study` (the text of `docs/CASE_STUDY.md`).
 
 **Text CLI** (same engine):
 
@@ -168,7 +170,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 904 deterministic tests, no API calls
+uv run pytest                          # 918 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; logs spend)
 ```
 
@@ -258,7 +260,7 @@ src/clinic_agent/
   clinic_calendar.py   holiday closures: the one list for seed, search, booking and FAQ
   cli.py, config.py, clock.py, observability.py
 data/clinic_faq.yaml   the only source for FAQ answers (holiday list filled in from clinic_calendar.py)
-docs/adr/              decision records
+docs/                  case study, and decision records in adr/
 evals/                 live end-to-end harness and results
 tests/                 deterministic tests
 ```

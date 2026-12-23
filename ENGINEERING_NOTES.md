@@ -66,6 +66,7 @@ real-world bugs (see "timeout after commit" below).
 | Python | 3.14 | Current release. (It was first chosen for the M1 voice-stack plan; see below. Nothing now *requires* 3.14, but every dependency ships wheels for it.) |
 | `anthropic` | 2.21.0 | Current SDK. The M1 plan pinned 1.17.0 only because `pipecat-ai` required `anthropic<2`; dropping Pipecat removed that constraint. |
 | `websockets` | 17.4 | The connection to Deepgram Flux, and uvicorn's WebSocket support (added with the Deepgram switch). The Deepgram SDK isn't used: two calls don't need it. |
+| `jinja2`, `markdown-it-py` | 3.1.6, 4.4.0 | The text pages: templates that escape by default, and the case study's Markdown (portfolio checkpoints 5 and 7). |
 | fastapi / uvicorn / pydantic / httpx / pyyaml / python-dotenv / pytest | 0.166.0 / 0.56.0 / 2.14.4 / 0.29.0 / 6.0.4 / 1.2.4 / 9.2.0 | Current releases at the time. |
 
 - **Tooling:** `uv`. `pyproject.toml` pins direct dependencies exactly, and
@@ -1123,6 +1124,12 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
   these notes; the script checks that the sentence it quotes is still here.
 - **The evidence for the medical advice bug** is in `evals/manual/2026-12-22-medical-advice.json`:
   2 of 6 proper replies before the fix, 5 of 5 after, plus one call each for the related cases.
+
+### Portfolio checkpoint 7: the case study (2026-12-22, tested offline and in Chrome)
+- **`docs/CASE_STUDY.md`** is the only copy of the text. `/case-study` renders it
+  (markdown-it-py, raw HTML off) and turns its relative links into GitHub links.
+- `tests/test_case_study.py` builds every measurement in the text from the result files
+  and fails on any that is left over, so a new number needs a source.
 
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a

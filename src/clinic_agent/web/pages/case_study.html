@@ -1,0 +1,26 @@
+{% extends "layout.html" %}
+{% block title %}Engineering case study{% endblock %}
+{% block description %}How I built a voice agent that changes nothing until the caller agrees: decisions, bugs, measured results and limits.{% endblock %}
+{% block path %}/case-study{% endblock %}
+{% block main %}
+    <h1>{{ title }}</h1>
+    <p class="lead">{{ subtitle }}</p>
+    <p class="note byline">{{ byline }}. <a href="{{ repo(source) }}">Read it as Markdown on GitHub</a></p>
+    <section class="short" aria-labelledby="short">
+      <h2 id="short">{{ short_title }}</h2>
+      {{ short }}
+    </section>
+    <div class="study">
+      <nav aria-label="Contents" class="contents">
+        <p>Contents</p>
+        <ul>
+{% for id, name in contents %}
+          <li><a href="#{{ id }}">{{ name }}</a></li>
+{% endfor %}
+        </ul>
+      </nav>
+      <article>
+{{ article }}
+      </article>
+    </div>
+{% endblock %}

@@ -100,7 +100,34 @@
 .two p + p { margin-top: 12px; }
 .page pre { margin: 12px 0; padding: 18px; font: 14px/1.8 "IBM Plex Mono", ui-monospace, monospace; background: var(--ink); color: #F4F2EC; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+.byline { margin-top: 14px; }
+.page .short { margin-top: 32px; padding: 32px; background: var(--deep); color: #fff; border-radius: 20px; }
+.short h2 { font-size: 24px; }
+.short ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 18px 40px; }
+.page .short h2 + ul { margin-top: 18px; }
+.short strong { display: block; color: var(--mint); font-weight: 600; }
+.study { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 56px; margin-top: 56px; align-items: start; }
+.contents { display: block; position: sticky; top: 24px; font-size: 15px; }
+.contents p { font-weight: 600; margin-bottom: 4px; }
+.contents a { display: block; padding: 6px 0; color: var(--muted); text-decoration: none; }
+.contents a:hover { color: var(--teal); text-decoration: underline; }
+.study article { max-width: 68ch; }
+.study article > * + * { margin-top: 16px; }
+.study article > h2 { margin-top: 64px; scroll-margin-top: 24px; }
+.study article > h2:first-child { margin-top: 0; }
+.study article > h3 { margin-top: 40px; font-size: 21px; scroll-margin-top: 24px; }
+.study article > ul, .study article > ol { padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+.study article > ul { list-style: disc; }
+.study article > ol { list-style: decimal; }
+.study article > h3 + ul { list-style: none; padding: 20px 22px; background: #fff; border: 1px solid var(--line); border-radius: 12px; gap: 12px; }
+.study blockquote { margin-left: 0; margin-right: 0; padding: 4px 0 4px 20px; border-left: 3px solid var(--teal); font-size: 18px; }
+.study code, .short code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: .88em; overflow-wrap: anywhere; }
+
 @media (max-width: 900px) {
+  .study { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+  .contents { position: static; }
+  .contents ul { columns: 2 260px; }
+  .page .short { padding: 24px 20px; }
   .page { padding-top: 32px; }
   .page h2 { font-size: 28px; }
   .parts { grid-template-columns: minmax(0, 1fr); }

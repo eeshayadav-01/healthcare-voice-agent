@@ -14,7 +14,7 @@ from clinic_agent.web import pages
 from clinic_agent.web.server import create_web_app
 
 ROOT = Path(__file__).resolve().parent.parent
-PATHS = ["/", "/architecture", "/evaluations"]
+PATHS = ["/", "/architecture", "/evaluations", "/case-study"]
 BLOB = f"{pages.GITHUB}/blob/main/"
 
 
@@ -152,7 +152,7 @@ def test_the_decision_records_say_where_their_reasons_come_from():
 KNOWN_COMMITS = {"67ae63e", "db39a32", "16ab036", "c6a776d", "5c2cd33", "76ef8ba", "22ae3ad", "1c71847"}
 
 
-@pytest.mark.parametrize("file", [ROOT / "docs/adr/README.md", *ADRS], ids=lambda f: f.name)
+@pytest.mark.parametrize("file", [ROOT / "docs/adr/README.md", ROOT / "docs/CASE_STUDY.md", *ADRS], ids=lambda f: f.name)
 def test_links_in_the_documents_lead_somewhere(file):
     check_markdown_links(file)
 
