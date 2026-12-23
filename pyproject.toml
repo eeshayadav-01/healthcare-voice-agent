@@ -3,6 +3,7 @@ name = "clinic-agent"
 version = "0.1.0"
 description = "Conversational voice AI receptionist for a fictional clinic (portfolio project, synthetic data only)"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.14,<3.15"
 # Exact pins for direct dependencies; uv.lock pins the full transitive tree.
 # Voice talks to Deepgram directly (websockets for listening, httpx for speech), so no

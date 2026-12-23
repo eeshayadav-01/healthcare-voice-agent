@@ -27,3 +27,4 @@
 {"run": "manual-voice-2026-12-22-cp4", "cost_usd": 0.0799, "scenarios": 0, "note": "Voice call by the project owner, the interrupt scenario, 1 call / 20 model calls; cost from logged llm_call tokens"}
 {"run": "20261222-211118", "cost_usd": 0.46295, "scenarios": 19}
 {"run": "20261222-212315-double-yes", "cost_usd": 0.06698, "scenarios": 1}
+{"run": "live-site-check-2026-12-23", "cost_usd": 0.0632, "scenarios": 0, "note": "First check of the hosted demo: 2 voice calls with a computer voice; Claude and Deepgram, from the server's own spending total"}

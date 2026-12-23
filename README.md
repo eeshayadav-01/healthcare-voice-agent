@@ -1,5 +1,10 @@
 # healthcare-voice-agent
 
+[![CI](https://github.com/eeshayadav-01/healthcare-voice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/eeshayadav-01/healthcare-voice-agent/actions/workflows/ci.yml)
+
+**[Try the live demo](https://sunrise-voice-agent.fly.dev)**, by voice in Chrome or by typing. It has a daily
+spending limit, so calls may be closed for the rest of a busy day. Please use made-up details only.
+
 A voice AI receptionist for **Sunrise Family Clinic**, a fictional family
 medicine practice. Callers talk to it in the browser (speech by Deepgram); it books, reschedules
 and cancels appointments, answers clinic questions, and hands off to staff.
@@ -24,6 +29,10 @@ bookings), truthful outcome reporting, and deterministic 911/988 escalation.
 | Case study | [docs/CASE_STUDY.md](docs/CASE_STUDY.md): design decisions, failure analysis, measured results and limitations |
 | Decision records | [docs/adr](docs/adr/README.md): the context, alternatives and trade-offs of twelve decisions |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
+
+![The home page: a short description, the call panel and measured results](docs/images/home.png)
+
+![A live call: the transcript, and the engineering inspector with the call's state and timeline](docs/images/call.png)
 
 ## Architecture
 
@@ -269,3 +278,7 @@ docs/                  case study, hosting guide, and decision records in adr/
 evals/                 live end-to-end harness and results
 tests/                 deterministic tests
 ```
+
+## License
+
+[MIT](LICENSE)

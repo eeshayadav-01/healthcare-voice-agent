@@ -234,13 +234,12 @@ Current limitations:
 - Slow spelling remains unreliable: 4 of 12 synthetic clips were cut short in the last measurement.
 - Emergency detection and medical refusals were tested with a small number of phrasings.
 - Audio is sent to Deepgram and text to Claude. This is acceptable for synthetic data, but real patient data would require the appropriate agreements.
-- All visitors share one appointment database, and sessions are held in memory on one server.
+- Sessions are held in memory on one server, so a restart ends the calls in progress.
 
 Planned work, in order of priority:
 
-1. Isolate each visitor's appointment data, then host the demo publicly.
-2. Repeat the voice measurements with more speakers and realistic background noise.
-3. Reduce the voice delay, starting with end-of-turn detection.
-4. For a real clinic deployment: add production authentication, a separate queue for staff requests, and clinical and privacy reviews before any patient use.
+1. Repeat the voice measurements with more speakers and realistic background noise.
+2. Reduce the voice delay, starting with end-of-turn detection.
+3. For a real clinic deployment: add production authentication, a separate queue for staff requests, and clinical and privacy reviews before any patient use.
 
 The code, tests and results are available [on GitHub](https://github.com/eeshayadav-01/healthcare-voice-agent).

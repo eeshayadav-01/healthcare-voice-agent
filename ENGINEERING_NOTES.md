@@ -914,10 +914,9 @@ integrity.
   slots. Appointments already booked on a closure (in a database seeded
   before CP8) are left as they are.
 - **Voice depends on Deepgram.** The caller's audio and the agent's replies are
-  sent there, and requests don't opt out of Deepgram's model improvement
-  programme (`mip_opt_out`, which may affect the price). Fine for synthetic
-  data; to be settled before any public hosting. Background speech (a TV) can
-  still be taken for the caller.
+  sent there. Since checkpoint 8, requests opt out of Deepgram's Model
+  Improvement Program (`mip_opt_out`). Fine for synthetic data. Background
+  speech (a TV) can still be taken for the caller.
 - **Not a phone system.** Browser voice only, tested in Chrome, no
   telephony, no VAD barge-in.
   The voice delay was measured on 16 turns by one speaker (§7); the other
@@ -1092,7 +1091,7 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
   Every event the server can show must have words on the page, or a test fails.
 - The engine now reports that the emergency keyword check ran (`safety_check`). It
   goes to the trace only; what the agent does is unchanged.
-- *Known limit:* all callers share one appointment book, so a repeated call can find
+- *Known limit (outside public mode, checkpoint 8):* all callers share one appointment book, so a repeated call can find
   its slot or appointment gone until the demo data is reset. A database per session
   is planned for checkpoint 8.
 - **The interrupt call was made by voice** by the author in Chrome (12 turns): a yes after
@@ -1153,7 +1152,7 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
   doesn't isolate it, because `begin_turn` has already cancelled the proposal. It is kept as
   defense in depth, and the case study says so.
 
-### Portfolio checkpoint 8: hosting safety (2026-12-23, tested offline, in Docker and in Chrome; not deployed)
+### Portfolio checkpoint 8: hosting safety (2026-12-23, tested offline, in Docker and in Chrome, and live on Fly.io)
 - **One switch, `CLINIC_PUBLIC`.** Local use, the tests and the evaluations are unchanged without it.
 - **The cap sets money aside first** (`web/budget.py`). Checking the total and then sending would let
   requests running at the same time pass the cap together. A model call holds its input plus 8,000
@@ -1168,7 +1167,16 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
   made up by the caller, which would lift the limits.
 - **Checked by breaking it:** 26 protections were removed one at a time in a copy, and the tests
   noticed all 26.
-- **Not checked yet:** the Deepgram opt-out against the real service, and voice through a hosted proxy.
+- **Live since 2026-12-23** at https://sunrise-voice-agent.fly.dev (one machine, San Jose). Checked there:
+  every page and closed endpoint, a forged address header, one voice call in Chrome and one by script,
+  both with a computer voice. Deepgram accepts requests with the opt-out. The spending total on the
+  server's disk matched the two calls.
+
+### Portfolio checkpoint 9: GitHub readiness (2026-12-23)
+- CI runs the offline tests, checks the published results against the result files, starts the
+  container, and scans the whole history for secrets. It has no API keys.
+- The secret scan found nothing in any commit.
+- MIT license, live link and screenshots in the README.
 
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`. Outside public
@@ -1179,4 +1187,3 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
   the current turn's proposal); the future-DOB check uses the clinic clock; a
   slot search covers at most 31 days, both ends included; `full1` is reported as
   8/15.
-- No LICENSE file.
