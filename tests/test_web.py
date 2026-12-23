@@ -55,7 +55,7 @@ async def test_browsers_never_run_a_cached_old_script(web):
     page = await web.get("/")
     assert page.headers["cache-control"] == "no-cache"
     urls = re.findall(r'(?:src|href)="(/static/[^"]+)"', page.text)
-    assert len(urls) == 4
+    assert len(urls) == 5
     for url in urls:
         path, _, version = url.partition("?v=")
         body = await web.get(url)

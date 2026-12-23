@@ -19,7 +19,7 @@ immediate 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 835, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 858, no API key and no network (`uv run pytest`) |
 | Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Live voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
@@ -110,7 +110,8 @@ uv run uvicorn --factory clinic_agent.web.server:create_web_app --port 8080
 
 Just talk: the agent listens again after each reply. Mute with the button or
 Space, interrupt with the Interrupt button or Esc, or type instead. The
-engineering inspector shows tool calls, voice delay, cost and session state,
+start page also has twelve guided calls, with what to say and what should happen. The
+engineering inspector shows a timeline of the call, tool calls, voice delay, cost and session state,
 and has a switch that simulates a clinic-system outage. When the call ends you
 get a summary from the server's own record. With `CLINIC_ENABLE_ADMIN=true` the
 start page also has a button that resets the demo data. The session API's `/faults` endpoint also
@@ -163,7 +164,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 835 deterministic tests, no API calls
+uv run pytest                          # 858 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; logs spend)
 ```
 

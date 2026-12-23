@@ -28,6 +28,7 @@
       <div>
         <h1 id="sumTitle" tabindex="-1">Call ended</h1>
         <p id="sumLine" class="lead" role="status"></p>
+        <p id="sumScenario" class="note" hidden></p>
       </div>
       <section class="card">
         <h2>What the agent did</h2>
@@ -82,6 +83,7 @@
         <h2 id="transcriptTitle" data-in="after">Transcript</h2>
         <div id="transcript" class="transcript" data-in="during after" role="log" aria-label="Transcript" tabindex="0"></div>
 
+        <button id="sayNext" class="saynext" data-in="during" hidden></button>
         <form id="textForm" class="textform" data-in="during">
           <label for="textInput" class="sr">Type your reply</label>
           <input id="textInput" type="text" placeholder="Type instead of speaking" autocomplete="off" maxlength="2000">
@@ -89,10 +91,17 @@
         </form>
       </section>
 
-      <aside class="side" data-in="during">
+      <aside class="side" data-in="during after">
+        <section id="guide" class="card guide" data-in="during" aria-labelledby="guideTitle" hidden>
+          <h2 id="guideTitle"></h2>
+          <p id="guideWho" class="note"></p>
+          <ol id="guideSteps" class="guidesteps"></ol>
+          <p id="guideWatch" class="note"></p>
+        </section>
         <button id="inspectorBtn" class="btn" aria-expanded="false" aria-controls="inspector">Open engineering inspector</button>
         <div id="inspector" class="card" hidden>
           <h2>Engineering inspector</h2>
+          <div data-in="during">
           <dl class="kv">
             <dt>Caller</dt><dd id="kvCaller">Not verified</dd>
             <dt>Pending change</dt><dd id="kvPending">None</dd>
@@ -104,11 +113,13 @@
           <h3>Where the last turn's time went</h3>
           <p id="timeLine" class="note">Nothing measured yet.</p>
           <div id="timeBar" class="timebar" hidden></div>
-          <h3>Tools used in the last turn</h3>
-          <ul id="toolList" class="tools"><li>None yet</li></ul>
           <label id="outageRow" class="check"><input type="checkbox" id="outage"> Simulate a clinic system outage</label>
+          </div>
+          <h3 id="timelineTitle">Timeline</h3>
+          <p class="note">Recorded by the server. Open a tool to see its input and output. Ids, birth dates and phone numbers are hidden.</p>
+          <div id="timeline" class="timeline" role="region" aria-labelledby="timelineTitle" tabindex="0"></div>
         </div>
-        <details class="card people">
+        <details class="card people" data-in="during">
           <summary>Made-up callers you can be</summary>
           <table>
             <thead><tr><th scope="col">Name</th><th scope="col">Date of birth</th></tr></thead>
@@ -132,14 +143,33 @@
       <div><b data-metric="text">1.1 s</b><strong>median reply, text evaluation</strong><span>86 turns, Dec 22, no speech involved</span></div>
       <div><b data-metric="voice">3.7 s</b><strong>median reply, by voice</strong><span>16 turns in 3 calls, one speaker. <a href="https://github.com/eeshayadav-01/healthcare-voice-agent/blob/main/evals/README.md#voice-delay-separate-from-the-text-evaluation">How it was measured</a></span></div>
       <div><b data-metric="cost">$0.025</b><strong>Claude cost per text evaluation call</strong><span>Average, speech not included</span></div>
-      <div><b data-metric="tests">835</b><strong>offline tests</strong><span>No network or API key needed</span></div>
+      <div><b data-metric="tests">858</b><strong>offline tests</strong><span>No network or API key needed</span></div>
     </section>
 
-    <section class="try" data-in="before">
-      <h2>Try one of these</h2>
-      <p class="lead">Each one starts a typed call with that line. To speak instead, press Start call and say it. Use the made-up callers only: in a voice call, audio goes to Deepgram to be transcribed.</p>
-      <ul id="lines" class="lines"></ul>
-      <button id="resetBtn" class="btn" hidden>Reset demo data</button>
+    <section class="try" data-in="before" aria-labelledby="tryTitle">
+      <h2 id="tryTitle">Test it where voice agents usually break</h2>
+      <p class="lead">Twelve guided calls, grouped by the engineering they exercise. Use the made-up callers only: in a voice call, audio goes to Deepgram to be transcribed.</p>
+      <div class="library">
+        <div id="scnList" class="scnlist"></div>
+        <article id="scnCard" class="scncard" aria-labelledby="scnName" hidden>
+          <div><p id="scnGroup" class="group"></p><h3 id="scnName" tabindex="-1"></h3></div>
+          <div><h4 id="scnWho"></h4><ol id="scnSteps" class="says"></ol></div>
+          <dl>
+            <div><dt>What should happen</dt><dd id="scnExpect"></dd></div>
+            <div><dt>What this demonstrates</dt><dd id="scnShows"></dd></div>
+            <div><dt>Watch in the engineering inspector</dt><dd id="scnWatch"></dd></div>
+          </dl>
+          <p id="scnNote" class="note" hidden></p>
+          <div class="row">
+            <button id="scnVoiceBtn" class="btn solid">Start this call</button>
+            <button id="scnTextBtn" class="btn">Run it as text</button>
+          </div>
+        </article>
+      </div>
+      <div id="resetRow" class="row reset" hidden>
+        <button id="resetBtn" class="btn">Reset demo data</button>
+        <span class="note">Bookings and cancellations stay until you reset, so reset before repeating a call.</span>
+      </div>
     </section>
   </main>
 
@@ -149,6 +179,7 @@
   </div></footer>
   <script src="/static/voice.js"></script>
   <script src="/static/report.js"></script>
+  <script src="/static/timeline.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

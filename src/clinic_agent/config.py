@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 FAQ_PATH = PROJECT_ROOT / "data" / "clinic_faq.yaml"
+SCENARIOS_PATH = PROJECT_ROOT / "data" / "scenarios.yaml"
 
 
 @dataclass(frozen=True)
