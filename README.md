@@ -18,7 +18,7 @@ bookings), truthful outcome reporting, and deterministic 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 926, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 962, no API key and no network (`uv run pytest`) |
 | Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Live voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
 | Case study | [docs/CASE_STUDY.md](docs/CASE_STUDY.md): design decisions, failure analysis, measured results and limitations |
@@ -169,7 +169,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 926 deterministic tests, no API calls
+uv run pytest                          # 962 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; logs spend)
 ```
 
@@ -210,6 +210,8 @@ occasionally spoken aloud ([ENGINEERING_NOTES §6](ENGINEERING_NOTES.md)).
 This is a small evaluation (19 scripted scenarios, a few runs), not a
 reliability claim.
 
+**As a public demo** (Docker, or Fly.io): [docs/HOSTING.md](docs/HOSTING.md).
+
 ## Configuration
 
 `.env` (see `.env.example`):
@@ -228,6 +230,10 @@ reliability claim.
 | `CLINIC_ENABLE_ADMIN` | `false` | Demo-only reset button (`/api/reset`, `/admin/reset`); set `true` for local demos |
 | `CLINIC_ENABLE_FAULTS` | `true` | Demo-only outage switch |
 | `CLINIC_EXPOSE_BACKEND` | `false` | Mount the mock backend at `/clinic`. It has no authentication and trusts any patient id: debugging only |
+| `CLINIC_PUBLIC` | `false` | For a public host: spending cap, separate data per visitor and limits on calls ([docs/HOSTING.md](docs/HOSTING.md)). Turns `CLINIC_ENABLE_ADMIN` and `CLINIC_EXPOSE_BACKEND` off |
+| `CLINIC_DAILY_CAP_USD` | `2` | Public mode: the most to spend per day on Claude and Deepgram. `0` closes the demo |
+| `CLINIC_SPEND_PATH` | `var/spend.db` | Public mode: where the day's total is kept |
+| `CLINIC_CLIENT_IP_HEADER` | | Public mode, behind a proxy: the header with the caller's address, such as `fly-client-ip` |
 
 ## Limitations
 
@@ -259,7 +265,7 @@ src/clinic_agent/
   clinic_calendar.py   holiday closures: the one list for seed, search, booking and FAQ
   cli.py, config.py, clock.py, observability.py
 data/clinic_faq.yaml   the only source for FAQ answers (holiday list filled in from clinic_calendar.py)
-docs/                  case study, and decision records in adr/
+docs/                  case study, hosting guide, and decision records in adr/
 evals/                 live end-to-end harness and results
 tests/                 deterministic tests
 ```

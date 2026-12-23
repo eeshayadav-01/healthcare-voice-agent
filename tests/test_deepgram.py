@@ -34,7 +34,7 @@ async def test_flux_gets_the_agreed_settings_and_the_key_in_a_header():
     assert url.path == "/v2/listen" and KEY not in seen["path"]
     assert {k: v[0] for k, v in parse_qs(url.query).items()} == {
         "model": "flux-general-en", "encoding": "linear16", "sample_rate": "16000",
-        "eot_threshold": "0.5", "eot_timeout_ms": "1500",
+        "eot_threshold": "0.5", "eot_timeout_ms": "1500", "mip_opt_out": "true",
     }
     assert seen["auth"] == f"Token {KEY}" and seen["audio"] == b"\0" * 2560
 
@@ -81,7 +81,7 @@ async def test_speech_uses_the_chosen_voice():
     assert b"".join([c async for c in tts(handler).speak("Doctor Patel is in.")]) == b"\1\2\3\4"
     (r,) = requests
     assert dict(r.url.params) == {
-        "model": "aura-2-thalia-en", "encoding": "linear16", "sample_rate": "24000", "container": "none",
+        "model": "aura-2-thalia-en", "encoding": "linear16", "sample_rate": "24000", "container": "none", "mip_opt_out": "true",
     }
     assert json.loads(r.content) == {"text": "Doctor Patel is in."} and r.headers["Authorization"] == f"Token {KEY}"
 

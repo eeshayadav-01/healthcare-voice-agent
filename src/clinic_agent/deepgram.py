@@ -15,12 +15,14 @@ from urllib.parse import urlencode
 import httpx
 import websockets
 
+# Nothing callers say is kept to train Deepgram's models (their Model Improvement Program).
+NO_TRAINING = {"mip_opt_out": "true"}
 FLUX = {
     "model": "flux-general-en", "encoding": "linear16", "sample_rate": 16000,
     # Lower than the defaults (0.7, 5000 ms), which were too slow for a lone "no". See turns.py for the cost.
-    "eot_threshold": 0.5, "eot_timeout_ms": 1500,
+    "eot_threshold": 0.5, "eot_timeout_ms": 1500, **NO_TRAINING,
 }
-AURA = {"model": "aura-2-thalia-en", "encoding": "linear16", "sample_rate": 24000, "container": "none"}
+AURA = {"model": "aura-2-thalia-en", "encoding": "linear16", "sample_rate": 24000, "container": "none", **NO_TRAINING}
 MAX_TTS_CHARS = 2000  # per request, set by the API
 CONNECT_TIMEOUT_S = 5.0
 READ_TIMEOUT_S = 10.0

@@ -21,6 +21,9 @@ from typing import Any, Protocol
 import anthropic
 
 
+MAX_OUTPUT_TOKENS = 8000  # per model call, thinking included
+
+
 @dataclass
 class ToolCall:
     id: str
@@ -75,7 +78,7 @@ class AnthropicProvider:
     async def complete(self, system: str, messages: list, tools: list[dict]) -> LLMTurn:
         kwargs = dict(
             model=self.model,
-            max_tokens=8000,
+            max_tokens=MAX_OUTPUT_TOKENS,
             # Breakpoint 1: tools + system prompt, identical for every caller, so a
             # new conversation reads them from cache instead of writing them again.
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],

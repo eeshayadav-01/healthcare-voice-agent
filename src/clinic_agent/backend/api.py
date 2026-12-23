@@ -40,7 +40,8 @@ def error_response(err: m.ClinicError) -> JSONResponse:
 
 def get_service(request: Request) -> Iterator[ClinicService]:
     """One SQLite connection per request; closed when the request finishes."""
-    conn = connect(request.app.state.db_path)
+    # The public demo gives each visitor a database of their own (web/visitors.py).
+    conn = connect(request.scope.get("clinic_db") or request.app.state.db_path)
     try:
         yield ClinicService(conn, request.app.state.clock)
     finally:

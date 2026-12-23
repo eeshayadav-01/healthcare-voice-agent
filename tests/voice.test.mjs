@@ -23,7 +23,7 @@ function listening() {
   const events = [];
   const on = (name) => (x) => events.push(x === undefined ? [name] : [name, x]);
   const listener = Voice.createListener(socket, {
-    onPartial: on("partial"), onTurn: on("turn"), onStopped: on("stopped"), onError: on("error"),
+    onPartial: on("partial"), onTurn: on("turn"), onStopped: on("stopped"), onEnded: on("ended"), onError: on("error"),
   });
   return { socket, events, listener };
 }
@@ -68,6 +68,14 @@ test("a connection that breaks is an error, never a turn", () => {
   socket.says({ type: "partial", text: "yes" });
   socket.onclose();
   assert.deepEqual(events, [["partial", "yes"], ["error"]]);
+});
+
+test("a call the server ends is reported with its reason, not as an error", () => {
+  const { socket, events } = listening();
+  socket.opens();
+  socket.says({ type: "ended", text: "limit reached" });
+  socket.onclose();
+  assert.deepEqual(events, [["ended", "limit reached"]]);
 });
 
 test("a stop or an error from the server is passed on once", () => {

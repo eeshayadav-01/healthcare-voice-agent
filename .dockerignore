@@ -1,0 +1,10 @@
+# Only what the image needs. Nothing else, and above all no .env, is sent to the build.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src
+!data
+!docs/CASE_STUDY.md
+**/__pycache__
+**/.DS_Store

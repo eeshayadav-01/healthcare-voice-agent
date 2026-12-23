@@ -1153,9 +1153,26 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
   doesn't isolate it, because `begin_turn` has already cancelled the proposal. It is kept as
   defense in depth, and the case study says so.
 
+### Portfolio checkpoint 8: hosting safety (2026-12-23, tested offline, in Docker and in Chrome; not deployed)
+- **One switch, `CLINIC_PUBLIC`.** Local use, the tests and the evaluations are unchanged without it.
+- **The cap sets money aside first** (`web/budget.py`). Checking the total and then sending would let
+  requests running at the same time pass the cap together. A model call holds its input plus 8,000
+  output tokens at the highest price in `pricing.py`, about $0.25, and gives back what it didn't use.
+  The cost: the demo closes before the full $2 is spent. New calls need $0.40, so they stop at $1.60.
+- **What may be billed is counted.** A model call that timed out or was cut off keeps its whole hold,
+  because nobody reports its tokens. Several timeouts can therefore close the demo early.
+- **Emergencies pass every limit**, because the fixed message needs no model call.
+- **One backend, one database per visitor** (`web/visitors.py`). The path travels in the request's ASGI
+  scope, so the clinic backend stays a single app behind the same HTTP client.
+- **The caller's address comes only from the header named in the settings.** `X-Forwarded-For` can be
+  made up by the caller, which would lift the limits.
+- **Checked by breaking it:** 26 protections were removed one at a time in a copy, and the tests
+  noticed all 26.
+- **Not checked yet:** the Deepgram opt-out against the real service, and voice through a hosted proxy.
+
 ### Still open from the PR #1 review
-- Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a
-  burst of new sessions can evict live ones (cap of 50, oldest first).
+- Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`. Outside public
+  mode a burst of new sessions can still evict live ones (cap of 50, oldest first).
 - Fixed on 2026-12-22: `/delivered` and `/interrupted` now run on the event loop
   instead of in worker threads, so they can't run in parallel with a turn's
   code (they can still arrive between its steps; `mark_presented` accepts only

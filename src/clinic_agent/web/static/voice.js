@@ -6,9 +6,9 @@ const Voice = {
   SPEECH_RATE: 24000, // samples per second of the audio the server sends
 
   // One spell of listening over an open(ing) WebSocket. Exactly one of onTurn,
-  // onStopped and onError is called, unless stop() came first. Words that were
+  // onStopped, onEnded (the server ended the call, and says why) and onError is called, unless stop() came first. Words that were
   // not a finished turn are only ever shown ("yes, but…" cut off is not "yes").
-  createListener(socket, { onPartial, onTurn, onStopped, onError }) {
+  createListener(socket, { onPartial, onTurn, onStopped, onEnded, onError }) {
     let waiting = []; // audio recorded before the socket opened
     let over = false;
     const finish = (report, value) => {
@@ -28,6 +28,7 @@ const Voice = {
       if (msg.type === "partial") onPartial(msg.text);
       else if (msg.type === "turn") finish(onTurn, msg);
       else if (msg.type === "stopped") finish(onStopped, msg.reason);
+      else if (msg.type === "ended") finish(onEnded, msg.text);
       else finish(onError);
     };
     socket.onclose = () => finish(onError);
