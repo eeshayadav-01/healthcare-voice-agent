@@ -4,8 +4,11 @@ One JSON line per event on the `clinic.events` logger. Logged fields are
 operational metadata only: event names, tool names, outcome codes, latencies
 and token counts. Caller utterances, names, dates of birth and tool argument
 *values* are never logged (argument *keys* are), so this logging pattern would
-stay safe if the data were real. Each session also keeps its events in memory
-for the demo UI's debug panel.
+stay safe if the data were real.
+
+A session can also be watched: its observer gets every event, plus details that
+must never be logged. The web server's trace is one (web/trace.py); it masks what
+it keeps.
 """
 
 from __future__ import annotations
@@ -15,6 +18,8 @@ import logging
 import time
 from contextlib import contextmanager
 from collections.abc import Iterator
+from typing import Protocol
+from weakref import WeakValueDictionary
 
 log = logging.getLogger("clinic.events")
 
@@ -27,8 +32,38 @@ _ALLOWED_KEYS = {
 }
 
 
-def emit(session_id: str, event: str, **fields: object) -> dict:
-    """Log an event, dropping any field not on the allow-list."""
+class Observer(Protocol):
+    def record(self, event: str, fields: dict) -> None: ...
+
+
+# Weak, so an observer goes away with its session.
+_observers: WeakValueDictionary[str, Observer] = WeakValueDictionary()
+
+
+def watch(session_id: str, observer: Observer) -> None:
+    _observers[session_id] = observer
+
+
+def notify(session_id: str, event: str, fields: dict) -> None:
+    """Tell the session's observer, if it has one. The event itself is not logged.
+
+    An observer only watches: if it breaks, the call goes on, perhaps with a
+    change that has just been saved. Only the error's type is logged.
+    """
+    if (observer := _observers.get(session_id)) is None:
+        return
+    try:
+        observer.record(event, fields)
+    except Exception as exc:
+        log.error(json.dumps({"session_id": session_id, "event": "observer_failed", "error_type": type(exc).__name__}))
+
+
+def emit(session_id: str, event: str, *, detail: dict | None = None, **fields: object) -> dict:
+    """Log an event, dropping any field not on the allow-list.
+
+    `detail` goes to the session's observer only, never to the log.
+    """
+    notify(session_id, event, {**fields, **(detail or {})})
     record = {"session_id": session_id, "event": event}
     record.update({k: v for k, v in fields.items() if k in _ALLOWED_KEYS})
     log.info(json.dumps(record, default=str, sort_keys=True))

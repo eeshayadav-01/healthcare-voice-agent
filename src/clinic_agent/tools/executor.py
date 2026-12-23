@@ -545,7 +545,7 @@ class ToolExecutor:
                 "Verification is temporarily unavailable (tried twice), so nothing was checked. Do not retry now; "
                 "if the caller asks to try again, call verify_patient again.",
             )
-        self.state.take_pending()
+        self.state.settle(self.state.take_pending(), ok=res.ok)
 
         if res.ok and res.data["patient_id"] == self.state.verified_patient_id:
             return {"ok": True, "verified": True, "first_name": res.data["first_name"]}
@@ -594,7 +594,7 @@ class ToolExecutor:
                 ErrorCode.BACKEND_FAILURE, REGISTER_UNKNOWN if unknown else REGISTER_NOT_MADE,
                 retryable=False, outcome_unknown=unknown,
             )
-        self.state.take_pending()
+        self.state.settle(self.state.take_pending(), ok=res.ok)
         if not res.ok:
             return CANT_VERIFY if res.code == ErrorCode.AMBIGUOUS_IDENTITY else from_backend(res)
         self.state.clear_identity("identity_changed")
@@ -978,7 +978,9 @@ class ToolExecutor:
 
     async def _commit_handoff(self, op: PendingOperation) -> dict:
         self.state.take_pending()
-        return await self.record_handoff(**op.handoff)
+        result = await self.record_handoff(**op.handoff)
+        self.state.settle(op, ok=result["ok"])
+        return result
 
     def _steps_attempted(self) -> list[str]:
         """What was tried in this call, for staff, from the session's own tool outcomes."""
@@ -1013,12 +1015,15 @@ class ToolExecutor:
             summary["unresolved_operation"] = {
                 "kind": u.kind, "outcome_unknown": u.outcome_unknown, "slot_id": u.slot_id, "appointment_id": u.appointment_id,
             }
+        self.state.log("handoff_sent")  # so a turn cut short here leaves a trace of it
         res = await self.client.record_handoff(session_id=self.state.session_id, reason=reason, summary=summary)
         if not res.ok:
+            self.state.log("handoff_failed", outcome_unknown=res.outcome_unknown)
             message = HANDOFF_UNCONFIRMED if res.outcome_unknown else HANDOFF_NOT_RECORDED
             # Never retryable: a handoff has no idempotency key, so a retry could save it twice.
             return error(res.code or ErrorCode.BACKEND_FAILURE, message, retryable=False)
         self.state.mark_transferred()
+        self.state.log("handoff_recorded")
         return {
             "ok": True,
             "status": "handoff_recorded",

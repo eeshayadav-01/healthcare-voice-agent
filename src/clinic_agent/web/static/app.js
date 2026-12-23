@@ -280,7 +280,7 @@ async function sendTurn(text, source, marks = {}, heard = {}) {
   const outcome = await speak(session, res, marks);
   const timings = Voice.timings(marks);
   $("kvVoice").textContent = Voice.describeTimings(timings);
-  reportTiming(session, { ...heard, ...timings });
+  reportTiming(session, { reply_id: res.reply_id, ...heard, ...timings });
   if (outcome === "interrupted") el.classList.add("cut"); // a failed one is still there to read
   if (res.awaiting_confirmation || outcome !== "done") {
     // Without an operation id: a yes must not confirm a spelling question the caller cut off.

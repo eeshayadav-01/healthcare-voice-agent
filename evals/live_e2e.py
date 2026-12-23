@@ -49,6 +49,7 @@ from clinic_agent.backend.seed import reset_database
 from clinic_agent.backend.service import ClinicService
 from clinic_agent.clock import CLINIC_TZ, FixedClock, from_iso
 from clinic_agent.config import FAQ_PATH, Settings, load_settings
+from clinic_agent.pricing import CLAUDE as PRICES
 from clinic_agent.tools.client import ClinicClient
 from clinic_agent.tools.executor import ToolExecutor
 from clinic_agent.tools.faq import FaqKnowledgeBase
@@ -59,10 +60,6 @@ NOW = datetime(2027, 1, 4, 7, 0, tzinfo=CLINIC_TZ)
 RESULTS = Path(__file__).parent / "results"
 LEDGER = RESULTS / "spend_ledger.jsonl"
 TOTAL_BUDGET_USD = 20.0
-
-# USD per million tokens for claude-opus-5-5 (Anthropic list price, checked
-# 2026-12-14). Cache writes use the 5-minute TTL rate (1.25x input).
-PRICES = {"claude-opus-5-5": {"input": 4.00, "output": 20.00, "cache_read": 0.20, "cache_write": 5.00}}
 
 # Reply patterns the scripted caller waits for.
 READBACK = r"(go ahead|shall i|should i|would you like me to (book|cancel|move|reschedule|go|make)|want me to (book|cancel|move|reschedule|go|make))"

@@ -1023,6 +1023,39 @@ during an outage the agent offered a callback it couldn't record (fixed, see §4
 and the live rerun `outage-callback`); after a failed verification it asks for
 the date of birth again (not fixed).
 
+### Portfolio checkpoint 2: session trace (2026-12-22, tested offline, no page yet)
+`web/trace.py` keeps a timeline of each call for the inspector that the new page
+will show. It listens to the events the engine, tools and server already report.
+- **`GET /api/sessions/{id}/trace?after=N`**: events with start and end times.
+  **`GET .../summary`**: completed actions, turns, length, latency, usage and
+  estimated cost. **`POST .../end`**: the caller hung up; the length is fixed and
+  later turns, listening and speech are refused, also when the agent had ended the
+  call first. After the agent's goodbye nothing more is spoken, even without `/end`.
+  A turn in progress finishes the step it is on (perhaps saving a change the caller
+  said yes to) but calls the model no more.
+- **Allow-list, applied before anything is stored.** Dates of birth, phone numbers
+  and all internal ids are hidden, free text is replaced by its length, and an
+  argument is shown only if it is a value the tool accepts (search dates only
+  within the coming year, only the clinic's own doctors), because the model can
+  put anything anywhere. Names the caller gave are shown, unless they contain a month or
+  number word (a birthday can be spoken). The log is unchanged: tool
+  arguments and results go to the trace only. `GET .../state` no longer returns
+  raw events, which contained patient ids.
+- **`unresolved`** lists every change or handoff that may have been made, also after
+  the session has forgotten it (someone else was verified). A failed identity check
+  or handoff is `operation_failed`, a crashed turn `turn_failed`.
+- **Cost is an estimate** at the published prices in `pricing.py` (checked 2026-12-22),
+  from real usage: tokens, seconds of audio sent to be transcribed, and characters
+  sent to be spoken (Aura is priced by character, not by second). `missing` says
+  what it leaves out, such as failed model calls, whose tokens aren't reported, and
+  a model that declined before another answered. Deepgram's Flux price is a
+  promotional one ($0.0065 a minute, "was $0.0077").
+- Reading a trace or summary doesn't extend the session's 30 minutes.
+- *Limits:* the voice delay is measured and reported by the page, which names the
+  reply it timed. Traces are in
+  memory only, and hold the last 1,000 events; totals still count the older ones.
+  A summary read while a turn is still finishing (`turn_in_progress`) can change.
+
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a
   burst of new sessions can evict live ones (cap of 50, oldest first).
