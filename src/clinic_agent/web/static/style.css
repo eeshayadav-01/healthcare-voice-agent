@@ -133,7 +133,8 @@ body[data-view="during"] .transcript { height: max(220px, calc(100vh - 572px)); 
 .people th { text-align: left; color: var(--muted); font-weight: 500; }
 .people td, .people th { padding: 6px 0; border-bottom: 1px solid var(--line); }
 
-.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0 24px; margin-top: 48px; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--line); }
+/* Five figures: one row, then two rows of two and three, then one column, so none is left alone on a row. */
+.metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 24px; margin-top: 48px; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--line); }
 .metrics div { padding: 18px 0; }
 .metrics b { display: block; font-size: 34px; font-weight: 500; letter-spacing: -.03em; line-height: 1.1; }
 .metrics strong { display: block; font-size: 15px; font-weight: 500; margin-top: 4px; }
@@ -186,6 +187,9 @@ footer b { color: var(--ink); font-weight: 600; }
   .saynext:disabled { opacity: 1; }
   .guidesteps button, .guidesteps p { min-height: 44px; padding: 9px 14px; }
   .wrap { padding-inline: 16px; }
+  .metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .metrics div { grid-column: span 2; }
+  .metrics div:nth-child(-n+2) { grid-column: span 3; }
   .library { grid-template-columns: minmax(0, 1fr); }
   .scnlist { border-right: 0; border-bottom: 1px solid var(--line); }
   .scncard { padding: 24px 20px; }
@@ -204,4 +208,5 @@ footer b { color: var(--ink); font-weight: 600; }
   .msg { scroll-margin-bottom: 204px; }
   .textform { position: fixed; inset: auto 0 0; z-index: 2; background: #fff; padding: 8px 16px 12px; }
 }
+@media (max-width: 560px) { .metrics { grid-template-columns: minmax(0, 1fr); } .metrics div:nth-child(n) { grid-column: auto; } }
 @media (prefers-reduced-motion: no-preference) { .wave i { transition: transform 70ms linear; } }

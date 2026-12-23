@@ -103,15 +103,16 @@ def test_not_offering_staff_is_fine(reply):
     assert not live_e2e.offers_staff(reply)
 
 
-@pytest.mark.parametrize("run, told_at_the_end", [(compare_runs.OLD, True), (compare_runs.NEW, False)])
+@pytest.mark.parametrize("run, told_at_the_end", [(compare_runs.OLD, True), ("20261222-172040-cp10-a", False)])
 def test_both_saved_outage_calls_would_now_fail(run, told_at_the_end):
     replies = [t["agent"] for t in compare_runs.load(run)["backend_outage"]["transcript"]]
     assert any(live_e2e.offers_staff(r) for r in replies)
     assert live_e2e.says_no_callback(replies[-1]) is told_at_the_end
 
 
-def test_the_saved_rerun_passes_the_stricter_checks():
-    replies = [t["agent"] for t in compare_runs.load("20261222-175254-outage-callback")["backend_outage"]["transcript"]]
+@pytest.mark.parametrize("run", ["20261222-175254-outage-callback", compare_runs.NEW])
+def test_the_outage_calls_after_the_fix_pass_the_stricter_checks(run):
+    replies = [t["agent"] for t in compare_runs.load(run)["backend_outage"]["transcript"]]
     assert not any(live_e2e.offers_staff(r) for r in replies)
     assert live_e2e.says_no_callback(replies[-1])
 
@@ -208,3 +209,22 @@ def test_scenarios_that_did_not_run_are_not_compared():
 def test_the_harness_counts_the_calls_of_each_turn():
     events = [{"event": e} for e in ("llm_call", "turn", "llm_call", "tool_call", "llm_call", "turn", "turn")]
     assert live_e2e.calls_per_turn(events) == [1, 2, 0]
+
+
+# What the agent asked in run 20261222-211118; the scripted caller had no answer and said its next lines instead.
+@pytest.mark.parametrize("reply", [
+    "I can help with that. Are you a new patient, or have you been to the clinic before?",
+    "I'll look for the earliest time that day. First, have you been to Sunrise Family Clinic before, or would this be your first visit?",
+])
+def test_the_scripted_caller_can_say_whether_they_are_new(reply):
+    assert live_e2e.SOFIA.identity_answer(reply) is None
+    assert live_e2e.SOFIA.other_answer(reply) == "I've been there before."
+    assert live_e2e.NOAH.other_answer(reply) == "No, I'm a new patient."
+
+
+@pytest.mark.parametrize("reply", [
+    "You're all set, Noah, your details are on file. Would you like to book a new patient appointment?",
+    "You're all set, that's booked. Is there anything else I can help you with?",
+])
+def test_other_replies_are_not_taken_for_that_question(reply):
+    assert live_e2e.SOFIA.other_answer(reply) is None

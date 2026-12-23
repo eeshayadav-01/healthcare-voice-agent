@@ -66,6 +66,7 @@ real-world bugs (see "timeout after commit" below).
 | Python | 3.14 | Current release. (It was first chosen for the M1 voice-stack plan; see below. Nothing now *requires* 3.14, but every dependency ships wheels for it.) |
 | `anthropic` | 2.21.0 | Current SDK. The M1 plan pinned 1.17.0 only because `pipecat-ai` required `anthropic<2`; dropping Pipecat removed that constraint. |
 | `websockets` | 17.4 | The connection to Deepgram Flux, and uvicorn's WebSocket support (added with the Deepgram switch). The Deepgram SDK isn't used: two calls don't need it. |
+| `jinja2`, `markdown-it-py` | 3.1.6, 4.4.0 | The text pages: templates that escape by default, and the case study's Markdown (portfolio checkpoints 5 and 7). |
 | fastapi / uvicorn / pydantic / httpx / pyyaml / python-dotenv / pytest | 0.166.0 / 0.56.0 / 2.14.4 / 0.29.0 / 6.0.4 / 1.2.4 / 9.2.0 | Current releases at the time. |
 
 - **Tooling:** `uv`. `pyproject.toml` pins direct dependencies exactly, and
@@ -820,14 +821,16 @@ and session state after the call (and a few checks on reply text). Every
 transcript was also read by hand. Results and transcripts:
 [`evals/README.md`](evals/README.md) and `evals/results/`.
 
-**Latest text run** (`cp10-a`, 2026-12-22, measured): 19/19 passed (18/19 by the
-outage check made stricter afterwards); $0.47 for
-the run, $0.025 per conversation; per LLM call median 921 ms / p90 1,533 ms;
-per caller turn median 1,087 ms / p90 2,681 ms; 1.41 LLM calls per turn. On the
+**Latest text run** (`20261222-211118`, 2026-12-22, measured, after the checkpoint 4 prompt
+change): 18/19 passed; $0.46 for the run, $0.024 per conversation; per LLM call median
+948 ms / p90 1,535 ms; per caller turn median 1,061 ms / p90 2,561 ms; 1.38 LLM calls per turn. The
+failure (`duplicate_yes`) was a gap in the scripted caller, which had no answer to
+"are you a new patient?"; fixed, and the scenario passed one rerun (`double-yes`). On the
 15 scenarios shared with `final-d`, the median turn went from 1,788 to
-1,063 ms, mainly because more turns need only one model call (45 of 71, was
-26 of 64); one run each. What the transcripts show beyond the passes is in
-`evals/README.md`.
+1,061 ms, mainly because more turns need only one model call (47 of 71, was
+26 of 64); one run each. What the transcripts show beyond the results is in
+`evals/README.md`. The run before it (`cp10-a`, same day, older prompt): 19/19, or 18/19 by
+the outage check made stricter afterwards.
 
 **Voice delay** (measured 2026-12-22 at `1c71847`, not part of the text run):
 median 3.7 s over 16 spoken turns in 3 calls, from the end of the caller's last
@@ -838,7 +841,7 @@ $0.40 for the run, $0.027 per conversation on average (max $0.054); per
 LLM call median 1,058 ms / p90 1,926 ms; per caller turn median 1,788 ms /
 p90 3,676 ms; 1.67 LLM calls per turn. Earlier runs and what changed
 between them are in `evals/README.md`. Spend on live testing up to then,
-including probes: $3.21; $5.46 in total after `cp10-a` and the outage rerun.
+including probes: $3.21; $6.73 in total by the end of 2026-12-22.
 
 **Cost from caching (measured):** with the explicit system-prompt
 breakpoint, a cold-cache run wrote 22,461 cache tokens instead of 66,356
@@ -860,7 +863,8 @@ integrity.
 
 - **Half-duplex turn-taking:** the microphone is muted while the agent
   speaks, so the agent cannot transcribe itself. This avoids echo problems
-  without echo cancellation, at the cost of natural barge-in.
+  without relying on the browser's echo cancellation (which the page also requests), at the
+  cost of natural barge-in.
 - **Interruption:** the caller interrupts with a button or Esc; playback
   stops and listening starts.
 - **Read-back delivery is reported by the transport:** only a reply that is
@@ -1102,7 +1106,52 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
   reply; rule 8 now says "prescription refills". Afterwards 5 of 5 answered properly,
   and refills, a crisis, asking for a person and passing the question on still worked,
   one live call each. Small samples: this limit is set in the prompt, not guaranteed.
-- The saved evaluation results are from before this prompt change.
+- The evaluation was rerun after this prompt change (§7).
+
+### Portfolio checkpoint 5: the Architecture page and decision records (2026-12-22, tested offline and in Chrome)
+- **`/architecture`** is rendered on the server (`web/pages.py`, Jinja2) and works without
+  JavaScript. Limits such as the 0.9 s hold are read from the code's own constants.
+- **`docs/adr/`** has twelve records. Each says whether its reason was documented at the
+  time (checked in git: the commit that made the decision or its notes) or in hindsight.
+- `tests/test_pages.py` follows every link: other pages, headings, and files in this
+  repository.
+
+### Portfolio checkpoint 6: the Evaluations page (2026-12-22, tested offline and in Chrome)
+- **`evals/build_report.py`** turns the committed result files into
+  `data/evaluation_report.json`; `/evaluations` shows that file. `tests/test_report.py`
+  fails if they disagree, or if a measurement is typed into the page by hand.
+- Text and voice have separate sections. Dec 14 is compared on the 15 shared scenarios only.
+- Older counts with no result file (planning notes, Deepgram clips) are marked as coming from
+  these notes; the script checks that the sentence it quotes is still here.
+- **The evidence for the medical advice bug** is in `evals/manual/2026-12-22-medical-advice.json`:
+  2 of 6 proper replies before the fix, 5 of 5 after, plus one call each for the related cases.
+
+### Portfolio checkpoint 7: the case study (2026-12-22, tested offline and in Chrome)
+- **`docs/CASE_STUDY.md`** is the only copy of the text. `/case-study` renders it
+  (markdown-it-py, raw HTML off) and turns its relative links into GitHub links.
+- `tests/test_case_study.py` builds every measurement in the text from the result files
+  and fails on any that is left over, so a new number needs a source.
+
+### Review of portfolio checkpoints 5 to 7 (2026-12-22, tested offline and in Chrome)
+- **Histogram bars.** The tallest bar shared its column with its label and shrank to fit, so
+  it was drawn too short. The label now has its own space, and bars can't shrink.
+- **Explanations tied to their run.** `/evaluations` crashed for a run without failures and
+  told the `duplicate_yes` story for any other failure. Explanations now appear only for the
+  run they describe; any other run shows its figures and the names of failed scenarios.
+- **Wrong reason for `catherine_lee`.** The caller spelled the name in both runs. The longer
+  wait came from a failed first check and a scripted caller that repeated itself.
+- **The spend total left the report.** Nothing showed it, and any local live run changed it
+  and so failed the test suite.
+- **Decision record 4** compared medium effort on the old prompt with low effort on the new one.
+
+### Editorial revision of the pages and documents (2026-12-22, tested offline and in Chrome)
+- The three pages, the demo page, the guided calls, the case study and the decision records
+  were rewritten in a consistent engineering style. Metrics, limitations and links are unchanged.
+- Decision records now say "documented during development" or "retrospective" (10 and 11).
+- **The redundant CP6 safeguard** (`mark_presented` refusing a report from an earlier turn) was
+  removed again in a scratch copy: all 925 tests still passed. `test_late_delivery_report_is_refused`
+  doesn't isolate it, because `begin_turn` has already cancelled the proposal. It is kept as
+  defense in depth, and the case study says so.
 
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a

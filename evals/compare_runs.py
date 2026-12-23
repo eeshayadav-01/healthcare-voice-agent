@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 RESULTS = Path(__file__).parent / "results"
-OLD, NEW = "20261214-142206-final-d", "20261222-172040-cp10-a"
+OLD, NEW = "20261214-142206-final-d", "20261222-211118"
 
 
 def load(run: str) -> dict[str, dict]:

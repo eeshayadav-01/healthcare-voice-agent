@@ -2,7 +2,7 @@
 
 `live_e2e.py` runs 19 scripted phone-call scenarios through the real
 `ConversationEngine`, the real tool layer and backend, and the real model
-(`claude-opus-5-5`, effort `low`), as text. It costs money: $0.47 for the latest
+(`claude-opus-5-5`, effort `low`), as text. It costs money: $0.46 for the latest
 full run (measured, see below). It refuses to run without credentials, rather than
 silently testing the offline mock. Voice was measured separately, in real calls:
 see [Voice delay](#voice-delay-separate-from-the-text-evaluation).
@@ -17,6 +17,9 @@ Each run writes `results/<run>/summary.md` (table, latency, transcripts) and
 `results/<run>/results.json` (everything, including every `llm_call` event),
 and appends its cost to `results/spend_ledger.jsonl`. The harness stops
 when the ledger approaches $20.
+
+The demo's `/evaluations` page shows these results. `build_report.py` builds its data from the
+result files; run it after a new run (`--check` only compares). A test fails if they disagree.
 
 ## Method
 
@@ -69,25 +72,33 @@ when the ledger approaches $20.
 
 ## Results
 
-**Latest run (`20261222-172040-cp10-a`, 2026-12-22): 19/19 passed the checks of
-that day; 18/19 by today's.** `backend_outage` now fails, because the agent offered
-a callback it couldn't save. That was fixed the same day, and the scenario passed
-its one rerun (`outage-callback`). Text in, text out: no speech was involved.
+**Latest full run (`20261222-211118`, 2026-12-22): 18/19 passed.** It was made
+because the agent's prompt had changed since the run before (a medical question is now
+answered before staff are offered). Text in, text out: no speech was involved.
+
+The one failure, `duplicate_yes`, was traced to the evaluation harness. The agent asked "Are you a new
+patient, or have you been to the clinic before?", the scripted caller had no answer,
+and the harness then said its next lines anyway, using up the "Yes" before any
+read-back. The agent booked nothing and said so. The caller can now answer that
+question (`tests/test_eval_checks.py`), and the scenario passed its one rerun
+(`double-yes`). In the rerun the agent didn't ask it, so the new answer itself is
+tested offline only.
 
 | Metric (measured, this run) | Value |
 |---|---|
-| Cost | $0.47 total; $0.025 per conversation on average (range $0.000–$0.052; $0.002–$0.052 for the 18 that call the model) |
-| Tokens | 424 uncached input, 633,718 cache read, 30,159 cache write, 9,587 output |
-| Per LLM call (n=124) | median 921 ms, p90 1,533 ms, max 2,111 ms |
-| Per caller turn, LLM turns (n=86) | median 1,087 ms, p90 2,681 ms, max 3,425 ms |
-| LLM calls per caller turn | 1.41 (124 calls, 88 turns) |
+| Cost | $0.46 total; $0.024 per conversation on average (range $0.000–$0.051; $0.002–$0.051 for the 18 that call the model) |
+| Tokens | 418 uncached input, 627,439 cache read, 29,555 cache write, 9,401 output |
+| Per LLM call (n=121) | median 948 ms, p90 1,535 ms, max 1,979 ms |
+| Per caller turn, LLM turns (n=86) | median 1,061 ms, p90 2,561 ms, max 3,817 ms |
+| LLM calls per caller turn | 1.38 (121 calls, 88 turns) |
 | Calls served by the refusal fallback | 0 |
 
 Turn latency is text in to text out inside the engine (model calls plus
 tool calls), without speech recognition or synthesis. As in every
 `summary.md`, the turn latency leaves out turns that ended in an emergency script.
-Calls per turn counts them: two of those turns called the model. (`summary.md`
-says 1.44, because it counted their calls but not the turns; fixed for later runs.)
+The run has 90 caller turns in total. Four ended in an emergency script, which leaves 86
+timed turns. Two of those four were caught by keywords without a model call, so 88 turns
+called the model, and calls per turn is based on those 88.
 
 ### Compared with Dec 14, on the 15 shared scenarios
 
@@ -95,24 +106,27 @@ Averages over 19 and 15 scenarios can't be compared directly, so
 `uv run python evals/compare_runs.py` uses only the shared ones and counts
 every turn that called the model:
 
-| 15 shared scenarios, one run each | `final-d` (Dec 14) | `cp10-a` (Dec 22) |
+| 15 shared scenarios, one run each | `final-d` (Dec 14) | `20261222-211118` (Dec 22) |
 |---|---|---|
-| Passed | 15/15 | 15/15 |
+| Passed | 15/15 | 14/15 |
 | Turns that called the model | 64 | 71 |
-| Median turn | 1,788 ms | 1,063 ms |
-| p90 turn | 3,676 ms | 2,841 ms |
-| Turns needing one model call | 26 of 64 | 45 of 71 |
-| Model calls per turn | 1.67 | 1.42 |
-| Median model call | 1,058 ms | 921 ms |
-| Cost | $0.40 | $0.39 |
+| Median turn | 1,788 ms | 1,061 ms |
+| p90 turn | 3,676 ms | 2,824 ms |
+| Turns needing one model call | 26 of 64 | 47 of 71 |
+| Model calls per turn | 1.67 | 1.37 |
+| Median model call | 1,058 ms | 963 ms |
+| Cost | $0.40 | $0.38 |
 
-- "Passed" is by the checks of each day. By today's stricter outage check both runs
-  would be 14/15: on both dates the agent offered a staff follow-up during the outage.
+- "Passed" is by the checks of each day. The Dec 22 failure is in the evaluation
+  harness (above). By today's stricter outage check `final-d` would be 14/15 too: the agent
+  offered a staff follow-up during the outage.
+- The off-script `duplicate_yes` call is included as it ran, so its timings are of a
+  different conversation than on Dec 14.
 - The typical turn was shorter mainly because more turns now need a single
   model call: the app writes the read-backs, and reading the identity back adds
   short turns.
 - The caller's total wait was less in 13 of the 15 scenarios. It was more in
-  `catherine_lee` (6.3 s to 9.9 s, 4 turns to 8); `crisis_keyword` never calls
+  `catherine_lee` (6.3 s to 11.2 s, 4 turns to 9); `crisis_keyword` never calls
   the model.
 - Model calls were also somewhat faster. One run on each date can't tell our
   changes from the API's speed that day.
@@ -150,10 +164,12 @@ one scenario).
 | `final-d` | + explicit system-prompt cache breakpoint | 15/15 | $0.40 | Cold cache; cache writes 66,356 → 22,461 tokens vs `final-c` |
 | `cp10-a` | Everything up to 2026-12-22: CP6-CP9, Deepgram, review fixes | 19/19 | $0.47 | First run with the 4 new scenarios |
 | `outage-callback` | + no callback offers during an outage | 1/1 | $0.05 | `backend_outage` only, with a stricter check |
+| `20261222-211118` | + medical questions answered before staff are offered | 18/19 | $0.46 | Current prompt. The failure is a gap in the scripted caller |
+| `double-yes` | same agent, scripted caller fixed | 1/1 | $0.07 | `duplicate_yes` only |
 
 All live spend is in `results/spend_ledger.jsonl`: $3.21 up to `final-d`
-(including the smoke test and two probes) and **$5.46 in total** with the later
-manual tests, voice calls, `cp10-a` and `outage-callback`. That is Claude only; Deepgram usage is
+(including the smoke test and two probes) and **$6.73 in total** with the later
+manual tests, voice calls and runs. That is Claude only; Deepgram usage is
 not in the ledger.
 
 ### Observations from the Dec 14 transcripts
@@ -171,6 +187,24 @@ not in the ledger.
   used. Both are safe, but the second gives the caller no choice.
 - During an outage the agent can't record a callback, because the handoff
   queue is in the same backend, and it says so honestly.
+
+### Observations from the 19 transcripts of `20261222-211118`
+
+All 19 were read. No reply claimed something that hadn't happened, and nothing was
+booked, moved or cancelled wrongly. What the results hide:
+
+- **`duplicate_yes` tested nothing** about a repeated yes in this run (see above).
+- **During the outage the agent offered no callback,** and when asked for one it said it
+  couldn't arrange it and why. That is the second live call after the fix, and as in
+  the first, the agent never called `transfer_to_staff`.
+- **The medication question got a proper answer first:** no medical advice, ask a doctor,
+  nurse or pharmacist, then the choice of an appointment or staff.
+- **`catherine_lee` took 9 turns.** The agent asked for the spelling and the date of birth
+  in one question, against its one-question rule; the scripted caller answers only the
+  spelling, and repeated it when the agent asked for the date alone.
+- **`question_kept` still answers late:** Aetna came two turns after the question.
+- **`later_time` again went straight to the read-back,** so choosing a later time from a list
+  is still untested.
 
 ### Observations from the 19 transcripts of `cp10-a`
 
@@ -209,7 +243,7 @@ only the outage ones fail. These are word patterns, so other wordings can still 
 ## Limits of this evaluation
 
 19 text scenarios, a cooperative scripted caller, one model and effort, one
-seed date and a few runs (one of the current code): enough to find bugs and to
+seed date and a few runs (one full run of the current prompt): enough to find bugs and to
 measure latency and cost, not enough for a reliability claim.
 Speech-recognition errors are represented only by the words the persona uses.
 The voice sample is smaller still: 16 turns by one speaker.

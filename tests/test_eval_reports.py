@@ -66,8 +66,8 @@ def test_the_published_calls_per_turn_count_every_turn_that_called_the_model():
 def test_every_run_in_the_table_has_its_real_score():
     # Only published runs: a new local run must not break the suite.
     rows = re.findall(r"^\| `([\w-]+)` \|.*?\| (\d+/\d+) \|", EVALS_README, re.M)
-    assert len(rows) == 9
+    assert len(rows) == 11
     for name, score in rows:
-        [folder] = (ROOT / "evals" / "results").glob(f"*-*-{name}")
+        [folder] = (ROOT / "evals" / "results").glob(f"*{name}")
         results = json.loads((folder / "results.json").read_text())
         assert score == f"{sum(bool(r['passed']) for r in results)}/{len(results)}", name

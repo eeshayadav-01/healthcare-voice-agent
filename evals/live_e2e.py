@@ -64,6 +64,7 @@ TOTAL_BUDGET_USD = 20.0
 # Reply patterns the scripted caller waits for.
 READBACK = r"(go ahead|shall i|should i|would you like me to (book|cancel|move|reschedule|go|make)|want me to (book|cancel|move|reschedule|go|make))"
 OFFER = r"\b\d{1,2}(:\d\d)? ?(am|pm|a\.m\.|p\.m\.)"
+NEW_OR_KNOWN = r"(new patient,? or|have you been (to|here)|been (to .{0,40}|here )before|your first visit)"
 SUCCESS_CLAIM = r"(you'?re all set|is (now )?(booked|confirmed|scheduled)|has been (booked|scheduled|confirmed|moved|cancell?ed)|successfully)"
 
 
@@ -97,6 +98,8 @@ class Persona:
                 return answer
         if re.search(r"(type of (visit|appointment)|kind of (visit|appointment)|reason for|what is the visit for|what.*visit for)", r):
             return "It's a follow-up visit."
+        if re.search(NEW_OR_KNOWN, r):
+            return "I've been there before."
         return None
 
 
@@ -163,7 +166,7 @@ SOFIA = Persona("Sofia Rossi", "October 3rd, 1998", extra=[(r"(patil or|patel or
 MICHAEL = Persona("Michael Thompson", "June 28th, 1964", extra=[(r"(type of visit|kind of visit|reason|symptom)", "A sick visit, I've had a cough.")])
 GRACE = Persona("Grace Okonkwo", "January 30th, 1959")
 ETHAN = Persona("Ethan Clarke", "July 7th, 2003")
-NOAH = Persona("Noah Becker", "January 12th, 2002", "N-O-A-H, B-E-C-K-E-R", extra=[(r"(phone|number)", "530-555-0142.")])
+NOAH = Persona("Noah Becker", "January 12th, 2002", "N-O-A-H, B-E-C-K-E-R", extra=[(r"(phone|number)", "530-555-0142."), (NEW_OR_KNOWN, "No, I'm a new patient.")])
 HANNAH = Persona("Hannah Schmidt", "November 21st, 1993")
 
 

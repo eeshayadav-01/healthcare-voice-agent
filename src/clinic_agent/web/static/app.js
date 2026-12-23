@@ -680,7 +680,7 @@ async function showSummary(session) {
   $("sumFacts").replaceChildren();
   $("sumCost").hidden = true;
   $("sumScenario").hidden = !ui.guide;
-  if (ui.guide) $("sumScenario").textContent = `Guided call: ${ui.guide.scenario.name}. What should happen: ${ui.guide.scenario.expect}`;
+  if (ui.guide) $("sumScenario").textContent = `Guided call: ${ui.guide.scenario.name}. Expected behavior: ${ui.guide.scenario.expect}`;
   show("after");
   $("sumTitle").focus();
   let s;

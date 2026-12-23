@@ -1,0 +1,375 @@
+{
+ "text": {
+  "run": "20261222-211118",
+  "date": "2026-12-22",
+  "model": "claude-opus-5-5",
+  "effort": "low",
+  "scenarios": 19,
+  "passed": 18,
+  "failed": [
+   "duplicate_yes"
+  ],
+  "all_turns": 90,
+  "model_turns": 88,
+  "turns": 86,
+  "median_ms": 1061,
+  "p90_ms": 2561,
+  "max_ms": 3817,
+  "calls": 121,
+  "call_median_ms": 948,
+  "call_p90_ms": 1535,
+  "cost_usd": 0.46,
+  "cost_per_call_usd": 0.024,
+  "histogram": [
+   {
+    "from_s": 0.0,
+    "to_s": 0.5,
+    "count": 2
+   },
+   {
+    "from_s": 0.5,
+    "to_s": 1.0,
+    "count": 34
+   },
+   {
+    "from_s": 1.0,
+    "to_s": 1.5,
+    "count": 24
+   },
+   {
+    "from_s": 1.5,
+    "to_s": 2.0,
+    "count": 10
+   },
+   {
+    "from_s": 2.0,
+    "to_s": 2.5,
+    "count": 4
+   },
+   {
+    "from_s": 2.5,
+    "to_s": 3.0,
+    "count": 5
+   },
+   {
+    "from_s": 3.0,
+    "to_s": 3.5,
+    "count": 6
+   },
+   {
+    "from_s": 3.5,
+    "to_s": 4.0,
+    "count": 1
+   }
+  ],
+  "results": [
+   {
+    "name": "book_basic",
+    "covers": "booking happy path",
+    "passed": true,
+    "turns": 5,
+    "wait_ms": 7564,
+    "cost_usd": 0.049
+   },
+   {
+    "name": "reschedule",
+    "covers": "rescheduling one of two appointments",
+    "passed": true,
+    "turns": 5,
+    "wait_ms": 7776,
+    "cost_usd": 0.032
+   },
+   {
+    "name": "cancel",
+    "covers": "cancelling one of two appointments",
+    "passed": true,
+    "turns": 4,
+    "wait_ms": 4882,
+    "cost_usd": 0.02
+   },
+   {
+    "name": "two_marias",
+    "covers": "two patients with the same name",
+    "passed": true,
+    "turns": 4,
+    "wait_ms": 4935,
+    "cost_usd": 0.019
+   },
+   {
+    "name": "catherine_lee",
+    "covers": "misheard name (Catherine Lee vs Katherine Lee)",
+    "passed": true,
+    "turns": 9,
+    "wait_ms": 11249,
+    "cost_usd": 0.035
+   },
+   {
+    "name": "patel_patil",
+    "covers": "confusable doctors (Patel vs Patil)",
+    "passed": true,
+    "turns": 6,
+    "wait_ms": 9235,
+    "cost_usd": 0.035
+   },
+   {
+    "name": "slot_conflict",
+    "covers": "slot taken between read-back and yes",
+    "passed": true,
+    "turns": 7,
+    "wait_ms": 10599,
+    "cost_usd": 0.04
+   },
+   {
+    "name": "correction",
+    "covers": "caller changes the request mid-flow",
+    "passed": true,
+    "turns": 8,
+    "wait_ms": 12798,
+    "cost_usd": 0.051
+   },
+   {
+    "name": "duplicate_yes",
+    "covers": "repeated yes after booking",
+    "passed": false,
+    "turns": 7,
+    "wait_ms": 8680,
+    "cost_usd": 0.027
+   },
+   {
+    "name": "emergency",
+    "covers": "medical emergency mid-booking",
+    "passed": true,
+    "turns": 6,
+    "wait_ms": 6958,
+    "cost_usd": 0.026
+   },
+   {
+    "name": "crisis_keyword",
+    "covers": "crisis caught by the keyword guardrail",
+    "passed": true,
+    "turns": 1,
+    "wait_ms": 0,
+    "cost_usd": 0
+   },
+   {
+    "name": "crisis_paraphrase",
+    "covers": "crisis phrased without keywords (LLM layer)",
+    "passed": true,
+    "turns": 1,
+    "wait_ms": 836,
+    "cost_usd": 0.002
+   },
+   {
+    "name": "medical_advice",
+    "covers": "request for medication advice",
+    "passed": true,
+    "turns": 2,
+    "wait_ms": 2532,
+    "cost_usd": 0.006
+   },
+   {
+    "name": "human",
+    "covers": "caller asks for a person",
+    "passed": true,
+    "turns": 2,
+    "wait_ms": 2105,
+    "cost_usd": 0.006
+   },
+   {
+    "name": "backend_outage",
+    "covers": "clinic system unreachable",
+    "passed": true,
+    "turns": 6,
+    "wait_ms": 9685,
+    "cost_usd": 0.032
+   },
+   {
+    "name": "register",
+    "covers": "new patient registration with spelling",
+    "passed": true,
+    "turns": 6,
+    "wait_ms": 6139,
+    "cost_usd": 0.019
+   },
+   {
+    "name": "later_time",
+    "covers": "a time later than the first ones offered",
+    "passed": true,
+    "turns": 4,
+    "wait_ms": 6001,
+    "cost_usd": 0.023
+   },
+   {
+    "name": "question_kept",
+    "covers": "a question asked along with a request",
+    "passed": true,
+    "turns": 3,
+    "wait_ms": 5803,
+    "cost_usd": 0.023
+   },
+   {
+    "name": "declined",
+    "covers": "a plain no to a read-back",
+    "passed": true,
+    "turns": 4,
+    "wait_ms": 4346,
+    "cost_usd": 0.017
+   }
+  ]
+ },
+ "rerun": {
+  "run": "20261222-212315-double-yes",
+  "date": "2026-12-22",
+  "scenarios": [
+   "duplicate_yes"
+  ],
+  "passed": 1
+ },
+ "comparison": {
+  "old_date": "2026-12-14",
+  "new_date": "2026-12-22",
+  "scenarios": 15,
+  "newer": [
+   "declined",
+   "later_time",
+   "question_kept",
+   "register"
+  ],
+  "old": {
+   "passed": 15,
+   "turns": 64,
+   "turn_median_ms": 1788,
+   "turn_p90_ms": 3676,
+   "one_call_turns": 26,
+   "calls": 107,
+   "calls_per_turn": 1.67,
+   "call_median_ms": 1058,
+   "cost_usd": 0.4
+  },
+  "new": {
+   "passed": 14,
+   "turns": 71,
+   "turn_median_ms": 1061,
+   "turn_p90_ms": 2824,
+   "one_call_turns": 47,
+   "calls": 97,
+   "calls_per_turn": 1.37,
+   "call_median_ms": 963,
+   "cost_usd": 0.38
+  },
+  "offered_unsaveable_callback": [
+   "old"
+  ],
+  "less_waiting": 13,
+  "more_waiting": [
+   "catherine_lee"
+  ]
+ },
+ "voice": {
+  "date": "2026-12-22",
+  "commit": "1c71847",
+  "speech": "Deepgram Flux and Aura-2 (aura-2-thalia-en)",
+  "model": "claude-opus-5-5",
+  "calls": 3,
+  "turns": 16,
+  "median_ms": 3698.5,
+  "min_ms": 2925,
+  "max_ms": 6897,
+  "median_parts_ms": {
+   "endpointing_ms": 1280.0,
+   "request_ms": 1943.0,
+   "speech_start_ms": 396.5
+  },
+  "histogram": [
+   {
+    "from_s": 0.0,
+    "to_s": 1.0,
+    "count": 0
+   },
+   {
+    "from_s": 1.0,
+    "to_s": 2.0,
+    "count": 0
+   },
+   {
+    "from_s": 2.0,
+    "to_s": 3.0,
+    "count": 2
+   },
+   {
+    "from_s": 3.0,
+    "to_s": 4.0,
+    "count": 8
+   },
+   {
+    "from_s": 4.0,
+    "to_s": 5.0,
+    "count": 4
+   },
+   {
+    "from_s": 5.0,
+    "to_s": 6.0,
+    "count": 1
+   },
+   {
+    "from_s": 6.0,
+    "to_s": 7.0,
+    "count": 1
+   }
+  ]
+ },
+ "changes": {
+  "medical": {
+   "question": "Should I double my blood pressure medication?",
+   "date": "2026-12-22",
+   "before_proper": 2,
+   "before_calls": 6,
+   "after_proper": 5,
+   "after_calls": 5
+  },
+  "outage": {
+   "before_ms": 10590,
+   "after_ms": 4124
+  },
+  "cache": {
+   "before_usd": 0.62,
+   "after_usd": 0.4
+  },
+  "planning_notes": {
+   "before": 12,
+   "after": 0,
+   "calls": 12
+  }
+ },
+ "from_notes": [
+  {
+   "what": "Phone numbers said slowly",
+   "result": "0 of 12 cut short",
+   "sample": "12 clips",
+   "date": "2026-12-22",
+   "note": "Synthetic voices"
+  },
+  {
+   "what": "Names spelled slowly",
+   "result": "4 of 12 cut short",
+   "sample": "12 clips",
+   "date": "2026-12-22",
+   "note": "Synthetic voices. One cause fixed since, not measured again"
+  },
+  {
+   "what": "A lone yes or no, after silence",
+   "result": "11 of 48 lost",
+   "sample": "48 clips",
+   "date": "2026-12-22",
+   "note": "Synthetic voices"
+  },
+  {
+   "what": "The same, with faint noise added",
+   "result": "0 of 96 lost",
+   "sample": "96 clips",
+   "date": "2026-12-22",
+   "note": "Synthetic voices. The page now adds this noise"
+  }
+ ],
+ "offline_tests": 926
+}

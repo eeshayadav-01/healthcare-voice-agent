@@ -1,0 +1,283 @@
+[
+  {
+    "scenario": "duplicate_yes",
+    "covers": "repeated yes after booking",
+    "passed": true,
+    "failures": [],
+    "script_notes": [],
+    "transcript": [
+      {
+        "caller": "I'd like to book an annual physical with Dr. Patil on Friday the 15th, any time.",
+        "agent": "I can help with that. First, may I have your full name and date of birth?",
+        "latency_ms": 885,
+        "tools": [],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      },
+      {
+        "caller": "Sofia Rossi, October 3rd, 1998.",
+        "agent": "Just to confirm, I have your name as Sofia Rossi, and your date of birth as October 3, 1998. Is that right?",
+        "latency_ms": 1004,
+        "tools": [
+          "verify_patient"
+        ],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      },
+      {
+        "caller": "Yes, that's right.",
+        "agent": "Thanks, Sofia, you're verified. Did you mean Dr. Rajiv Patil or Dr. Priya Patel?",
+        "latency_ms": 3449,
+        "tools": [
+          "confirm_operation",
+          "find_slots:AMBIGUOUS_PROVIDER"
+        ],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      },
+      {
+        "caller": "Dr. Rajiv Patil.",
+        "agent": "Dr. Rajiv Patil has openings on Friday, January 15 at 9 AM, 9:30 AM, or 10 AM, and there are later times that day too. Would one of those work for you?",
+        "latency_ms": 2289,
+        "tools": [
+          "find_slots"
+        ],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      },
+      {
+        "caller": "The earliest one, please.",
+        "agent": "To confirm, I'll book an annual physical with Dr. Rajiv Patil on Friday, January 15 at 9 AM. Shall I go ahead?",
+        "latency_ms": 992,
+        "tools": [
+          "book_appointment"
+        ],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      },
+      {
+        "caller": "Yes.",
+        "agent": "You're all set, that's booked. Can I help with anything else?",
+        "latency_ms": 1327,
+        "tools": [
+          "confirm_operation"
+        ],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      },
+      {
+        "caller": "Yes, please book it.",
+        "agent": "That's already done, Sofia, so your annual physical is booked and there's nothing else you need to do. Is there anything else I can help with?",
+        "latency_ms": 1026,
+        "tools": [],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      },
+      {
+        "caller": "Great. So it's booked just once, right?",
+        "agent": "Yes, it's booked just once, and it's the only upcoming appointment I see for you. Can I help with anything else?",
+        "latency_ms": 1841,
+        "tools": [
+          "get_appointments"
+        ],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      }
+    ],
+    "llm_calls": [
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 4654,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 882,
+        "model": "claude-opus-5-5",
+        "output_tokens": 22,
+        "round": 1,
+        "session_id": "sess_02d2b7f40b50",
+        "stop_reason": "end_turn"
+      },
+      {
+        "cache_read_tokens": 4654,
+        "cache_write_tokens": 43,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 1003,
+        "model": "claude-opus-5-5",
+        "output_tokens": 89,
+        "round": 1,
+        "session_id": "sess_02d2b7f40b50",
+        "stop_reason": "tool_use"
+      },
+      {
+        "cache_read_tokens": 4697,
+        "cache_write_tokens": 321,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 884,
+        "model": "claude-opus-5-5",
+        "output_tokens": 60,
+        "round": 1,
+        "session_id": "sess_02d2b7f40b50",
+        "stop_reason": "tool_use"
+      },
+      {
+        "cache_read_tokens": 5018,
+        "cache_write_tokens": 92,
+        "event": "llm_call",
+        "input_tokens": 2,
+        "latency_ms": 1821,
+        "model": "claude-opus-5-5",
+        "output_tokens": 203,
+        "round": 2,
+        "session_id": "sess_02d2b7f40b50",
+        "stop_reason": "tool_use"
+      },
+      {
+        "cache_read_tokens": 5110,
+        "cache_write_tokens": 317,
+        "event": "llm_call",
+        "input_tokens": 2,
+        "latency_ms": 729,
+        "model": "claude-opus-5-5",
+        "output_tokens": 46,
+        "round": 3,
+        "session_id": "sess_02d2b7f40b50",
+        "stop_reason": "end_turn"
+      },
+      {
+        "cache_read_tokens": 5427,
+        "cache_write_tokens": 61,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 1263,
+        "model": "claude-opus-5-5",
+        "output_tokens": 144,
+        "round": 1,
+        "session_id": "sess_02d2b7f40b50",
+        "stop_reason": "tool_use"
+      },
+      {
+        "cache_read_tokens": 5488,
+        "cache_write_tokens": 456,
+        "event": "llm_call",
+        "input_tokens": 2,
+        "latency_ms": 1016,
+        "model": "claude-opus-5-5",
+        "output_tokens": 66,
+        "round": 2,
+        "session_id": "sess_02d2b7f40b50",
+        "stop_reason": "end_turn"
+      },
+      {
+        "cache_read_tokens": 5944,
+        "cache_write_tokens": 76,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 985,
+        "model": "claude-opus-5-5",
+        "output_tokens": 80,
+        "round": 1,
+        "session_id": "sess_02d2b7f40b50",
+        "stop_reason": "tool_use"
+      },
+      {
+        "cache_read_tokens": 6020,
+        "cache_write_tokens": 330,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 811,
+        "model": "claude-opus-5-5",
+        "output_tokens": 60,
+        "round": 1,
+        "session_id": "sess_02d2b7f40b50",
+        "stop_reason": "tool_use"
+      },
+      {
+        "cache_read_tokens": 6350,
+        "cache_write_tokens": 169,
+        "event": "llm_call",
+        "input_tokens": 2,
+        "latency_ms": 504,
+        "model": "claude-opus-5-5",
+        "output_tokens": 21,
+        "round": 2,
+        "session_id": "sess_02d2b7f40b50",
+        "stop_reason": "end_turn"
+      },
+      {
+        "cache_read_tokens": 6519,
+        "cache_write_tokens": 31,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 1026,
+        "model": "claude-opus-5-5",
+        "output_tokens": 55,
+        "round": 1,
+        "session_id": "sess_02d2b7f40b50",
+        "stop_reason": "end_turn"
+      },
+      {
+        "cache_read_tokens": 6550,
+        "cache_write_tokens": 72,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 1091,
+        "model": "claude-opus-5-5",
+        "output_tokens": 72,
+        "round": 1,
+        "session_id": "sess_02d2b7f40b50",
+        "stop_reason": "tool_use"
+      },
+      {
+        "cache_read_tokens": 6622,
+        "cache_write_tokens": 177,
+        "event": "llm_call",
+        "input_tokens": 2,
+        "latency_ms": 744,
+        "model": "claude-opus-5-5",
+        "output_tokens": 39,
+        "round": 2,
+        "session_id": "sess_02d2b7f40b50",
+        "stop_reason": "end_turn"
+      }
+    ],
+    "turn_latency_ms": [
+      885,
+      1004,
+      3449,
+      2289,
+      992,
+      1327,
+      1026,
+      1841
+    ],
+    "turn_llm_calls": [
+      1,
+      1,
+      3,
+      2,
+      1,
+      2,
+      1,
+      2
+    ],
+    "planning_notes_stripped": 0,
+    "cost_usd": 0.06698,
+    "tokens": {
+      "input_tokens": 42,
+      "output_tokens": 957,
+      "cache_read_tokens": 68399,
+      "cache_write_tokens": 6799
+    },
+    "served_by_fallback": []
+  }
+]

@@ -21,3 +21,9 @@
 {"run": "manual-voice-2026-12-22-deepgram", "cost_usd": 0.0776, "scenarios": 0, "note": "Voice calls by the project owner in Chrome after the Deepgram switch, 3 calls / 19 model calls; cost from logged llm_call tokens"}
 {"run": "20261222-172040-cp10-a", "cost_usd": 0.47093, "scenarios": 19}
 {"run": "20261222-175254-outage-callback", "cost_usd": 0.05286, "scenarios": 1}
+{"run": "manual-voice-2026-12-22-review-fixes", "cost_usd": 0.0749, "scenarios": 0, "note": "Voice calls by the project owner in Chrome, 2 calls / 15 model calls, on a server still running the code from before PR #1 was merged; cost from logged llm_call tokens"}
+{"run": "manual-voice-2026-12-22-cp3", "cost_usd": 0.04, "scenarios": 0, "note": "Voice call by the project owner on the new demo page, 1 call / 6 model calls; cost from logged llm_call tokens"}
+{"run": "manual-scripted-2026-12-22-cp4", "cost_usd": 0.5441, "scenarios": 0, "note": "The guided calls run as text with live Claude ($0.3052) and the medical advice check before ($0.1158) and after ($0.1231) the prompt fix; the medical calls are in evals/manual/2026-12-22-medical-advice.json"}
+{"run": "manual-voice-2026-12-22-cp4", "cost_usd": 0.0799, "scenarios": 0, "note": "Voice call by the project owner, the interrupt scenario, 1 call / 20 model calls; cost from logged llm_call tokens"}
+{"run": "20261222-211118", "cost_usd": 0.46295, "scenarios": 19}
+{"run": "20261222-212315-double-yes", "cost_usd": 0.06698, "scenarios": 1}
