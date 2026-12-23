@@ -31,6 +31,10 @@ def test_the_main_figures_counted_another_way():
     t = REPORT["text"]
     assert (t["passed"], t["scenarios"]) == (sum(r["passed"] for r in run), len(run)) == (18, 19)
     assert t["turns"] == len(waits) == sum(b["count"] for b in t["histogram"])
+    # The three turn counts on the page: all turns, those that called the model, and those timed.
+    scripted = [ms for r in run for x, ms in zip(r["transcript"], r["turn_latency_ms"], strict=True) if x["emergency"]]
+    assert t["all_turns"] == sum(x["turns"] for x in t["results"]) == t["turns"] + len(scripted) == 90
+    assert t["model_turns"] == t["all_turns"] - scripted.count(0) == 88
     assert round(t["median_ms"] / 1000, 1) == round(statistics.median(waits) / 1000, 1)
     voice = json.loads((ROOT / "evals/voice/2026-12-22-deepgram.json").read_text())["turns"]
     assert REPORT["voice"]["median_ms"] == statistics.median(v["response_gap_ms"] for v in voice)
@@ -40,7 +44,7 @@ def test_the_main_figures_counted_another_way():
 def test_the_page_shows_the_figures_with_their_sample_and_date():
     for text in (
         "Evaluating Agent Reliability, Latency, and Cost", "18 of 19 live text calls passed", "19 scripted calls on December 22, 2026, one run", "median reply, 86 turns 1.1 s",
-        "average Claude cost per call $0.024", "16 spoken turns in 3 calls", "median delay, 16 turns 3.7 s",
+        "average Claude cost per call $0.024", "90 caller turns, and Claude was called in 88 of them. Reply times cover 86", "16 spoken turns in 3 calls", "median delay, 16 turns 3.7 s",
         "15 shared scenarios December 14 December 22", "Median reply 1.8 s 1.1 s", "2 of 6", "5 of 5",
         "too small to establish reliability", "The published result remains 18 of 19",
     ):

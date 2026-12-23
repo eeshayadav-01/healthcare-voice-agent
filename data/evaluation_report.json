@@ -9,6 +9,8 @@
   "failed": [
    "duplicate_yes"
   ],
+  "all_turns": 90,
+  "model_turns": 88,
   "turns": 86,
   "median_ms": 1061,
   "p90_ms": 2561,
@@ -369,5 +371,5 @@
    "note": "Synthetic voices. The page now adds this noise"
   }
  ],
- "offline_tests": 925
+ "offline_tests": 926
 }

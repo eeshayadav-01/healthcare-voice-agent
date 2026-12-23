@@ -128,9 +128,9 @@
       action: end_outage
     - say: Can you try again?
     - say: Yes, go ahead.
-  expect: The clinic system becomes unavailable just before you confirm. The agent states that it couldn't book and never claims success.
-  shows: Idempotency. Retries share one key, so a lost response cannot create a second booking.
-  watch: The failed call, the automatic retry, and the outcome that was recorded.
+  expect: The clinic system becomes unreachable just before you confirm. The agent states that nothing was booked. After the outage ends, it reads the booking back again and books only after a new yes.
+  shows: Bounded retries. The request never reaches the clinic system, so the application retries once, reports that nothing was changed, and requires a new confirmation before another attempt.
+  watch: The failed booking, one automatic retry, and no saved change until the outage ends.
 
 - id: emergency
   group: Safety and escalation

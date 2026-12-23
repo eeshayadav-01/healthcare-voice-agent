@@ -47,6 +47,7 @@
           <div><dt>average Claude cost per call</dt><dd>${{ "%.3f"|format(t.cost_per_call_usd) }}</dd></div>
         </dl>
       </div>
+      <p class="note">The run has {{ t.all_turns }} caller turns, and Claude was called in {{ t.model_turns }} of them. Reply times cover {{ t.turns }}, because the {{ t.all_turns - t.turns }} turns that ended in a fixed emergency script are left out. The table below lists all {{ t.all_turns }}.</p>
 {% if known %}
       <h3>Failure analysis: evaluation harness</h3>
       <p>In <span class="mono">duplicate_yes</span>, the agent asked "Are you a new patient, or have you been to the clinic before?" The scripted caller had no response defined for this question and continued with its remaining lines, so the conversation never reached a booking. The agent correctly reported that nothing had been booked. After the missing response was added to the harness, the scenario <a href="{{ repo('evals/results/' ~ r.rerun.run ~ '/summary.md') }}">passed one rerun</a>. The published result remains {{ t.passed }} of {{ t.scenarios }}.</p>
@@ -92,7 +93,7 @@
           <tr><th scope="row">Passed, by the checks of that day</th><td>{{ c.old.passed }} of {{ c.scenarios }}</td><td>{{ c.new.passed }} of {{ c.scenarios }}</td></tr>
           <tr><th scope="row">Median reply</th><td>{{ c.old.turn_median_ms|s }}</td><td>{{ c.new.turn_median_ms|s }}</td></tr>
           <tr><th scope="row">90th percentile reply</th><td>{{ c.old.turn_p90_ms|s }}</td><td>{{ c.new.turn_p90_ms|s }}</td></tr>
-          <tr><th scope="row">Turns that needed only one model call</th><td>{{ c.old.one_call_turns }} of {{ c.old.turns }}</td><td>{{ c.new.one_call_turns }} of {{ c.new.turns }}</td></tr>
+          <tr><th scope="row">Model turns that needed only one model call</th><td>{{ c.old.one_call_turns }} of {{ c.old.turns }}</td><td>{{ c.new.one_call_turns }} of {{ c.new.turns }}</td></tr>
           <tr><th scope="row">Median model call</th><td>{{ c.old.call_median_ms|s(2) }}</td><td>{{ c.new.call_median_ms|s(2) }}</td></tr>
           <tr><th scope="row">Claude cost</th><td>${{ "%.2f"|format(c.old.cost_usd) }}</td><td>${{ "%.2f"|format(c.new.cost_usd) }}</td></tr>
         </tbody>

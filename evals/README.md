@@ -96,7 +96,9 @@ tested offline only.
 Turn latency is text in to text out inside the engine (model calls plus
 tool calls), without speech recognition or synthesis. As in every
 `summary.md`, the turn latency leaves out turns that ended in an emergency script.
-Calls per turn counts them: two of those turns called the model.
+The run has 90 caller turns in total. Four ended in an emergency script, which leaves 86
+timed turns. Two of those four were caught by keywords without a model call, so 88 turns
+called the model, and calls per turn is based on those 88.
 
 ### Compared with Dec 14, on the 15 shared scenarios
 

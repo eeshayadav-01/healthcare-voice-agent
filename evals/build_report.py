@@ -67,6 +67,8 @@ def text_run(run: str) -> dict:
         "run": run, "date": day(run), "model": model, "effort": effort,
         "scenarios": len(results), "passed": sum(bool(r["passed"]) for r in results),
         "failed": [r["scenario"] for r in results if not r["passed"]],
+        "all_turns": sum(len(r["transcript"]) for r in results),
+        "model_turns": sum(len(compare_runs.model_turns(r)) for r in results),
         "turns": len(ms), "median_ms": compare_runs.pct(ms, .5), "p90_ms": compare_runs.pct(ms, .9), "max_ms": max(ms),
         "calls": len(calls), "call_median_ms": compare_runs.pct(calls, .5), "call_p90_ms": compare_runs.pct(calls, .9),
         "cost_usd": round(cost, 2), "cost_per_call_usd": round(cost / len(results), 3),

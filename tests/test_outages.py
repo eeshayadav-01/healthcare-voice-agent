@@ -210,6 +210,25 @@ async def test_caller_retry_while_still_down_keeps_the_operation_unresolved(app,
     assert done["status"] == "already_completed" and booked_count(conn, 1) == 2
 
 
+async def test_the_demo_outage_never_reaches_the_clinic_and_a_retry_needs_a_new_yes(app, faq, clock, service, conn):
+    """What the guided outage call promises. The page's switch uses the default mode, "down"."""
+    counter = Counting(asgi(app), "/appointments")
+    switch = FaultSwitch(counter)
+    ex = make_executor(app, faq, clock, switch)
+    op = await propose_booking(ex, service)
+    slot = _slot_of(ex, op)
+    switch.down = True
+    failed = await confirm(ex, op["operation_id"])
+    assert code(failed) == "BACKEND_FAILURE" and "Nothing was changed" in failed["error"]["message"]
+    assert counter.posts == 0 and ex.state.unresolved.outcome_unknown is False
+
+    switch.down = False
+    ex.state.begin_turn(affirmed=False)  # "Can you try again?"
+    again = await ex.execute("book_appointment", {"slot_id": slot, "visit_type": "follow_up"})
+    assert again["status"] == "awaiting_confirmation" and booked_count(conn, 1) == 1
+    assert (await confirm(ex, again["operation_id"]))["status"] == "completed" and booked_count(conn, 1) == 2
+
+
 async def test_an_unresolved_operation_is_dropped_when_the_identity_changes(app, faq, clock, service, conn):
     ex = make_executor(app, faq, clock, FaultyTransport(asgi(app), "/appointments", "after", times=2))
     op = await propose_booking(ex, service)
