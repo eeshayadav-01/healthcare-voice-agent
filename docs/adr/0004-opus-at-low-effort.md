@@ -17,7 +17,7 @@ Use `claude-opus-5-5` at low effort. At that setting, with the first prompt, the
 
 ## What it costs
 
-Only one model and one effort setting have been through the full evaluation. The comparison above covers a single opening turn, 12 calls per setting, and its raw output wasn't kept: the figures are in the notes, and the spend is in the ledger.
+Only one model and one effort setting have been through the full evaluation. The comparison above covers a single opening turn, 12 calls per setting, and its raw output isn't in the repository: the figures are in the notes, and the spend is in the ledger.
 
 ## Evidence
 

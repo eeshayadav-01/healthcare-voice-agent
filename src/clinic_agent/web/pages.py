@@ -7,13 +7,16 @@ tests can check that every linked file exists (tests/test_pages.py).
 from __future__ import annotations
 
 import hashlib
+import json
 import re
+from datetime import date
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from clinic_agent import turns
 from clinic_agent.agent import engine
+from clinic_agent.config import REPORT_PATH
 from clinic_agent.tools import executor
 
 WEB = Path(__file__).parent
@@ -29,7 +32,17 @@ def repo(path: str) -> str:
     return f"{GITHUB}/blob/main/{path}"
 
 
+def _seconds(ms: float, digits: int = 1) -> str:
+    return f"{ms / 1000:.{digits}f} s"
+
+
+def _day(iso: str, year: bool = False) -> str:
+    d = date.fromisoformat(iso)
+    return f"{d:%B} {d.day}" + (f", {d.year}" if year else "")
+
+
 _env.globals["repo"] = repo
+_env.filters.update(s=_seconds, day=_day)
 
 
 def versioned(html: str) -> str:
@@ -57,3 +70,8 @@ def architecture(backend_timeout_s: float) -> str:
         "attempts": executor.MAX_VERIFY_ATTEMPTS, "retry_delay": executor.RETRY_DELAY_S,
         "backend_timeout": backend_timeout_s,
     })
+
+
+def evaluations() -> str:
+    """Every number comes from data/evaluation_report.json, built by evals/build_report.py."""
+    return _render("evaluations.html", r=json.loads(REPORT_PATH.read_text(encoding="utf-8")))

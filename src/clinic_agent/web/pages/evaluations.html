@@ -1,0 +1,161 @@
+{% extends "layout.html" %}
+{% set t, c, v, ch = r.text, r.comparison, r.voice, r.changes %}
+{% block title %}Evaluations{% endblock %}
+{% block description %}What was measured, on how many calls, with which model, and how to repeat it. Text and voice results are kept apart.{% endblock %}
+{% block path %}/evaluations{% endblock %}
+{% macro bars(title, unit, rows) %}
+<figure class="hist">
+  <figcaption>{{ title }}</figcaption>
+  {% set top = rows|map(attribute="count")|max %}
+  <div class="bars" role="img" aria-label="{{ title }}. {% for b in rows if b.count %}{{ '%g' % b.from_s }} to {{ '%g' % b.to_s }} seconds: {{ b.count }}{{ ', ' if not loop.last }}{% endfor %}.">
+{% for b in rows %}
+    <div title="{{ '%g' % b.from_s }} to {{ '%g' % b.to_s }} s: {{ b.count }} {{ unit }}"><span>{{ b.count or "" }}</span><i style="height:{{ (100 * b.count / top)|round(1) }}%"></i></div>
+{% endfor %}
+  </div>
+  <div class="ticks" aria-hidden="true">{% for b in rows %}<span>{% if b.from_s == b.from_s|int %}{{ b.from_s|int }} s{% endif %}</span>{% endfor %}</div>
+</figure>
+{% endmacro %}
+{% macro change(title, before, before_pct, before_label, after, after_pct, after_label, sample, links) %}
+<article class="change">
+  <h3>{{ title }}</h3>
+  <dl>
+    <div><dt>{{ before }}</dt><dd><i class="was" style="width:{{ before_pct }}%"></i>{{ before_label }}</dd></div>
+    <div><dt>{{ after }}</dt><dd><i style="width:{{ after_pct }}%"></i>{{ after_label }}</dd></div>
+  </dl>
+  <p class="note">{{ sample }} {% for name, url in links %}<a href="{{ repo(url) }}">{{ name }}</a>{{ ", " if not loop.last else "." }}{% endfor %}</p>
+</article>
+{% endmacro %}
+{% block main %}
+    <h1>{{ t.passed }} of {{ t.scenarios }} live test calls passed. The miss was the test's.</h1>
+    <p class="lead">These are saved results, not live figures. Text and voice were measured separately and can't be compared: different calls, different code, and speech on both ends of the voice ones. Your own call is measured on the <a href="/">demo page</a>.</p>
+    <ul class="jump">
+      <li><a href="#text">Text calls</a></li><li><a href="#voice">Voice calls</a></li><li><a href="#compared">Compared with {{ c.old_date|day }}</a></li><li><a href="#changed">What testing changed</a></li><li><a href="#method">Method and limits</a></li><li><a href="#repeat">Run it yourself</a></li>
+    </ul>
+
+    <section aria-labelledby="text" class="card kind">
+      <p class="badge">Text only, no speech</p>
+      <h2 id="text">Live text calls</h2>
+      <p>{{ t.scenarios }} scripted calls on {{ t.date|day(true) }}, one run, with <span class="mono">{{ t.model }}</span> at {{ t.effort }} effort. The caller is a script. Reply time is from the caller's text to the agent's text.</p>
+      <div class="figures">
+        {{ bars("Caller turns by reply time", "turns", t.histogram) }}
+        <dl class="big">
+          <div><dt>median reply, {{ t.turns }} turns</dt><dd>{{ t.median_ms|s }}</dd></div>
+          <div><dt>90th percentile (slowest {{ t.max_ms|s }})</dt><dd>{{ t.p90_ms|s }}</dd></div>
+          <div><dt>average Claude cost per call</dt><dd>${{ "%.3f"|format(t.cost_per_call_usd) }}</dd></div>
+        </dl>
+      </div>
+      <h3>The one that failed</h3>
+      <p>In <span class="mono">{{ t.failed[0] }}</span>, the agent asked "Are you a new patient, or have you been to the clinic before?" The scripted caller had no answer, said its next lines anyway, and never reached a booking. The agent booked nothing and said so. The script can answer now, and the call <a href="{{ repo('evals/results/' ~ r.rerun.run ~ '/summary.md') }}">passed its one rerun</a>. The first result stays in the count.</p>
+      <details>
+        <summary>All {{ t.scenarios }} scenarios</summary>
+        <div class="scroll" role="region" aria-label="All scenarios" tabindex="0"><table>
+          <thead><tr><th scope="col">Scenario</th><th scope="col">What it covers</th><th scope="col">Result</th><th scope="col">Caller turns</th><th scope="col">Total wait</th><th scope="col">Cost</th></tr></thead>
+          <tbody>
+{% for x in t.results %}
+            <tr><th scope="row" class="mono">{{ x.name }}</th><td>{{ x.covers }}</td><td>{{ "Passed" if x.passed else "Failed" }}</td><td>{{ x.turns }}</td><td>{{ x.wait_ms|s }}</td><td>${{ "%.3f"|format(x.cost_usd) }}</td></tr>
+{% endfor %}
+          </tbody>
+        </table></div>
+      </details>
+      <p class="note">Source: <a href="{{ repo('evals/results/' ~ t.run ~ '/summary.md') }}">every transcript of this run</a>, <a href="{{ repo('evals/results/' ~ t.run ~ '/results.json') }}">raw results</a>, <a href="{{ repo('evals/README.md') }}">notes from reading them</a>.</p>
+    </section>
+
+    <section aria-labelledby="voice" class="card kind spoken">
+      <p class="badge">Voice, real speech</p>
+      <h2 id="voice">Live voice calls</h2>
+      <p>{{ v.turns }} spoken turns in {{ v.calls }} calls that I made in Chrome on {{ v.date|day(true) }}, with {{ v.speech.split(" (")[0] }} and <span class="mono">{{ v.model }}</span>. The delay is from the end of my last word to the first sound of the reply. One speaker, server on the same computer, earlier code than the text run (<span class="mono">{{ v.commit }}</span>).</p>
+      <div class="figures">
+        {{ bars("Spoken turns by delay", "turns", v.histogram) }}
+        <dl class="big">
+          <div><dt>median delay, {{ v.turns }} turns</dt><dd>{{ v.median_ms|s }}</dd></div>
+          <div><dt>slowest (fastest {{ v.min_ms|s }})</dt><dd>{{ v.max_ms|s }}</dd></div>
+        </dl>
+      </div>
+      <p>Typical parts of that delay: {{ v.median_parts_ms.endpointing_ms|s }} to be sure the caller has finished, {{ v.median_parts_ms.request_ms|s }} for the reply, {{ v.median_parts_ms.speech_start_ms|s }} until its first sound. These are medians, so they don't add up exactly.</p>
+      <p class="note">Source: <a href="{{ repo('evals/voice/2026-12-22-deepgram.json') }}">all {{ v.turns }} timings</a>, <a href="{{ repo('evals/README.md') }}#voice-delay-separate-from-the-text-evaluation">how it was measured</a>.</p>
+    </section>
+
+    <section aria-labelledby="compared">
+      <h2 id="compared">Compared with {{ c.old_date|day(true) }}</h2>
+      <p class="lead">Text calls only, and only the {{ c.scenarios }} scenarios both runs share. The other {{ c.newer|length }} were added later. One run on each date, so this can't separate our changes from the API's speed that day.</p>
+      <div class="scroll" role="region" aria-label="Comparison of the two runs" tabindex="0"><table class="slim">
+        <thead><tr><th scope="col">{{ c.scenarios }} shared scenarios</th><th scope="col">{{ c.old_date|day }}</th><th scope="col">{{ c.new_date|day }}</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Passed, by the checks of that day</th><td>{{ c.old.passed }} of {{ c.scenarios }}</td><td>{{ c.new.passed }} of {{ c.scenarios }}</td></tr>
+          <tr><th scope="row">Median reply</th><td>{{ c.old.turn_median_ms|s }}</td><td>{{ c.new.turn_median_ms|s }}</td></tr>
+          <tr><th scope="row">90th percentile reply</th><td>{{ c.old.turn_p90_ms|s }}</td><td>{{ c.new.turn_p90_ms|s }}</td></tr>
+          <tr><th scope="row">Turns that needed only one model call</th><td>{{ c.old.one_call_turns }} of {{ c.old.turns }}</td><td>{{ c.new.one_call_turns }} of {{ c.new.turns }}</td></tr>
+          <tr><th scope="row">Median model call</th><td>{{ c.old.call_median_ms|s(2) }}</td><td>{{ c.new.call_median_ms|s(2) }}</td></tr>
+          <tr><th scope="row">Claude cost</th><td>${{ "%.2f"|format(c.old.cost_usd) }}</td><td>${{ "%.2f"|format(c.new.cost_usd) }}</td></tr>
+        </tbody>
+      </table></div>
+      <ul class="points">
+        <li>The typical reply got shorter mainly because more turns need one model call: the app now writes the read-backs, and reading back the caller's identity adds short turns.</li>
+{% if c.offered_unsaveable_callback == ["old"] %}
+        <li>By today's checks the {{ c.old_date|day }} run would score {{ c.old.passed - 1 }} of {{ c.scenarios }}. During the outage it offered a staff callback it had no way to save. A later check catches that.</li>
+{% endif %}
+        <li>Not everything got faster. The total wait was longer in <span class="mono">{{ c.more_waiting|join(", ") }}</span>, where the caller has to spell a misheard name. The failed call is included as it ran.</li>
+      </ul>
+      <p class="note">Source: <a href="{{ repo('evals/compare_runs.py') }}">the script that compares them</a>, <a href="{{ repo('evals/results/20261214-142206-final-d/summary.md') }}">the {{ c.old_date|day }} run</a>.</p>
+    </section>
+
+    <section aria-labelledby="changed">
+      <h2 id="changed">What testing changed</h2>
+      <p class="lead">Four problems found with the real model, before and after the fix. All text calls.</p>
+      <div class="changes">
+        {% set m = ch.medical %}
+        {{ change("Medication question answered properly", m.before_proper ~ " of " ~ m.before_calls, (100 * m.before_proper / m.before_calls)|round, "before: the rest only offered to pass it to staff",
+                  m.after_proper ~ " of " ~ m.after_calls, 100 * m.after_proper / m.after_calls, "after two overlapping prompt rules were separated", "The same question in a new call each time, " ~ m.date|day ~ ". A prompt rule, so not a guarantee.",
+                  [("All replies", "evals/manual/2026-12-22-medical-advice.json")]) }}
+        {{ change("Reply during an outage", ch.outage.before_ms|s, 100, "before", ch.outage.after_ms|s, (100 * ch.outage.after_ms / ch.outage.before_ms)|round, "after the agent was told to stop retrying",
+                  "The same turn, once each, December 14.", [("Before", "evals/results/20261214-140212-full2/summary.md"), ("after", "evals/results/20261214-140534-outage-fix/summary.md")]) }}
+        {{ change("Cost of a full test run", "$%.2f"|format(ch.cache.before_usd), 100, "before", "$%.2f"|format(ch.cache.after_usd), (100 * ch.cache.after_usd / ch.cache.before_usd)|round, "after the instructions were cached for all calls",
+                  "15 scenarios each, one run each, both from a cold cache, December 14.", [("Before", "evals/results/20261214-141316-final-c/summary.md"), ("after", "evals/results/20261214-142206-final-d/summary.md")]) }}
+        {% set p = ch.planning_notes %}
+        {{ change("Replies that opened with a note to itself", p.before ~ " of " ~ p.calls, 100 * p.before / p.calls, "before: \"Need identity first.\"", p.after ~ " of " ~ p.calls, 100 * p.after / p.calls, "after one line was added to the prompt",
+                  "The same opening turn, December 14. The raw replies aren't in the repository, only the counts in the", [("notes", "ENGINEERING_NOTES.md")]) }}
+      </div>
+    </section>
+
+    <section aria-labelledby="speech">
+      <h2 id="speech">Speech recognition tests</h2>
+      <p class="lead">Clips made with synthetic voices, so real callers will differ. The raw output isn't in the repository. These counts are from the <a href="{{ repo('ENGINEERING_NOTES.md') }}">engineering notes</a> written that day.</p>
+      <div class="scroll" role="region" aria-label="Table of speech tests" tabindex="0"><table>
+        <thead><tr><th scope="col">What</th><th scope="col">Result</th><th scope="col">Sample</th><th scope="col">Date</th><th scope="col">Note</th></tr></thead>
+        <tbody>
+{% for x in r.from_notes %}
+          <tr><th scope="row">{{ x.what }}</th><td>{{ x.result }}</td><td>{{ x.sample }}</td><td>{{ x.date|day }}</td><td>{{ x.note }}</td></tr>
+{% endfor %}
+        </tbody>
+      </table></div>
+    </section>
+
+    <section aria-labelledby="offline">
+      <h2 id="offline">What the {{ r.offline_tests }} offline tests protect</h2>
+      <p class="lead">No network and no API key. A scripted stand-in for the model makes mistakes on purpose.</p>
+      <div class="protects">
+        <div><h3>Nothing changes without a plain yes to a full read-back</h3><p>Interrupt, correct or change the subject, and the change is cancelled. <a href="{{ repo('tests/test_engine.py') }}">Tests</a></p></div>
+        <div><h3>One slot, one booking</h3><p>Eight threads race for the same slot. Exactly one wins. <a href="{{ repo('tests/test_concurrency.py') }}">Tests</a></p></div>
+        <div><h3>A failed move keeps the old appointment</h3><p>A forced error between the two writes undoes both. <a href="{{ repo('tests/test_service.py') }}">Tests</a></p></div>
+        <div><h3>Emergencies stop booking</h3><p>A fixed 911 or 988 script, then no new changes for the rest of the call. <a href="{{ repo('tests/test_emergencies.py') }}">Tests</a></p></div>
+        <div><h3>A lost reply doesn't book twice</h3><p>The same key replays the first result instead of booking again. <a href="{{ repo('tests/test_outages.py') }}">Tests</a></p></div>
+        <div><h3>Tests that can fail</h3><p>At several checkpoints, protections were removed one at a time to see whether the suite noticed. Where it didn't, tests were added or the rule was dropped. <a href="{{ repo('ENGINEERING_NOTES.md') }}#4-safety-invariants-and-how-each-is-enforced-m1--cp2cp4-tested">List</a></p></div>
+      </div>
+    </section>
+
+    <section class="two">
+      <div>
+        <h2 id="method">Method and limits</h2>
+        <p>Each text scenario starts with a fresh database and a fixed date. The caller is a script, not a model. A call passes on what is in the database and the session afterwards, plus a few checks on the wording. Every transcript is also read in full, because a pass can hide a problem.</p>
+        <p class="muted">These samples are small. They found bugs and measured latency. They don't show that the agent is reliable. The scripted caller is more cooperative than real people, one model setting was tested, and speech errors appear in the text calls only where the script includes them. Costs are for Claude only, from token counts at list prices.</p>
+      </div>
+      <div>
+        <h2 id="repeat">Run it yourself</h2>
+        <pre>uv run pytest
+uv run python evals/build_report.py --check
+uv run python evals/voice_latency.py
+uv run python evals/live_e2e.py --cap 0.60</pre>
+        <p class="muted">The first three are free. The second checks this page's numbers against the result files. The last one calls Claude: the run above cost ${{ "%.2f"|format(t.cost_usd) }}. The model's replies vary, so your numbers will differ.</p>
+      </div>
+    </section>
+{% endblock %}

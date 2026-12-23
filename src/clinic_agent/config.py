@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 FAQ_PATH = PROJECT_ROOT / "data" / "clinic_faq.yaml"
 SCENARIOS_PATH = PROJECT_ROOT / "data" / "scenarios.yaml"
+REPORT_PATH = PROJECT_ROOT / "data" / "evaluation_report.json"
 
 
 @dataclass(frozen=True)

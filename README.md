@@ -19,7 +19,7 @@ immediate 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 896, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 904, no API key and no network (`uv run pytest`) |
 | Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Live voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
 | Decision records | [docs/adr](docs/adr/README.md): twelve decisions, why, and what each one costs |
@@ -119,8 +119,8 @@ start page also has a button that resets the demo data. The session API's `/faul
 takes `"mode": "lose_response"` (the backend writes, then the response is
 lost) or `"slow"` (no answer before the 5 s timeout).
 
-The app also serves `/architecture`: a diagram, the life of one voice turn, and a card for
-each component.
+The app also serves `/architecture` (a diagram, the life of one voice turn, and a card for
+each component) and `/evaluations` (every result with its date, sample and limits).
 
 **Text CLI** (same engine):
 
@@ -168,7 +168,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 896 deterministic tests, no API calls
+uv run pytest                          # 904 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; logs spend)
 ```
 

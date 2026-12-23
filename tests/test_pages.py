@@ -14,7 +14,7 @@ from clinic_agent.web import pages
 from clinic_agent.web.server import create_web_app
 
 ROOT = Path(__file__).resolve().parent.parent
-PATHS = ["/", "/architecture"]
+PATHS = ["/", "/architecture", "/evaluations"]
 BLOB = f"{pages.GITHUB}/blob/main/"
 
 

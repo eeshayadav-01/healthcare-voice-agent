@@ -17,7 +17,7 @@
       <div><b>Sunrise Voice Agent</b><span>by Eesha Bandaru</span></div>
     </a>
     <nav aria-label="Main">
-{% for url, name in [("/", "Live demo"), ("/architecture", "Architecture")] %}
+{% for url, name in [("/", "Live demo"), ("/architecture", "Architecture"), ("/evaluations", "Evaluations")] %}
       <a href="{{ url }}"{% if self.path() == url %} aria-current="page"{% endif %}>{{ name }}</a>
 {% endfor %}
       <a href="https://github.com/eeshayadav-01/healthcare-voice-agent">GitHub</a>

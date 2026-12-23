@@ -1114,6 +1114,16 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
 - `tests/test_pages.py` follows every link: other pages, headings, and files in this
   repository.
 
+### Portfolio checkpoint 6: the Evaluations page (2026-12-22, tested offline and in Chrome)
+- **`evals/build_report.py`** turns the committed result files into
+  `data/evaluation_report.json`; `/evaluations` shows that file. `tests/test_report.py`
+  fails if they disagree, or if a measurement is typed into the page by hand.
+- Text and voice have separate sections. Dec 14 is compared on the 15 shared scenarios only.
+- Older counts with no result file (planning notes, Deepgram clips) are marked as coming from
+  these notes; the script checks that the sentence it quotes is still here.
+- **The evidence for the medical advice bug** is in `evals/manual/2026-12-22-medical-advice.json`:
+  2 of 6 proper replies before the fix, 5 of 5 after, plus one call each for the related cases.
+
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a
   burst of new sessions can evict live ones (cap of 50, oldest first).

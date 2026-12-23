@@ -18,6 +18,7 @@
     <nav aria-label="Main">
       <a href="/" aria-current="page">Live demo</a>
       <a href="/architecture">Architecture</a>
+      <a href="/evaluations">Evaluations</a>
       <a href="https://github.com/eeshayadav-01/healthcare-voice-agent">GitHub</a>
       <a href="https://github.com/eeshayadav-01/healthcare-voice-agent#readme">Docs</a>
     </nav>
@@ -141,11 +142,11 @@
 
     <!-- Every number here is checked against committed files by tests/test_page.py. -->
     <section class="metrics" data-in="before" aria-label="Measured results">
-      <div><b data-metric="passed">18 of 19</b><strong>text evaluation calls passed</strong><span>Live model, scripted callers, Dec 22. The miss was a gap in the test script; fixed, and that call passed its rerun. <a href="https://github.com/eeshayadav-01/healthcare-voice-agent/blob/main/evals/README.md#results">Results</a></span></div>
+      <div><b data-metric="passed">18 of 19</b><strong>text evaluation calls passed</strong><span>Live model, scripted callers, Dec 22. The miss was a gap in the test script; fixed, and that call passed its rerun. <a href="/evaluations#text">Results</a></span></div>
       <div><b data-metric="text">1.1 s</b><strong>median reply, text evaluation</strong><span>86 turns, Dec 22, no speech involved</span></div>
-      <div><b data-metric="voice">3.7 s</b><strong>median reply, by voice</strong><span>16 turns in 3 calls, one speaker. <a href="https://github.com/eeshayadav-01/healthcare-voice-agent/blob/main/evals/README.md#voice-delay-separate-from-the-text-evaluation">How it was measured</a></span></div>
+      <div><b data-metric="voice">3.7 s</b><strong>median reply, by voice</strong><span>16 turns in 3 calls, one speaker. <a href="/evaluations#voice">How it was measured</a></span></div>
       <div><b data-metric="cost">$0.024</b><strong>Claude cost per text evaluation call</strong><span>Average, speech not included</span></div>
-      <div><b data-metric="tests">896</b><strong>offline tests</strong><span>No network or API key needed</span></div>
+      <div><b data-metric="tests">904</b><strong>offline tests</strong><span>No network or API key needed</span></div>
     </section>
 
     <section class="try" data-in="before" aria-labelledby="tryTitle">

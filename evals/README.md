@@ -18,6 +18,9 @@ Each run writes `results/<run>/summary.md` (table, latency, transcripts) and
 and appends its cost to `results/spend_ledger.jsonl`. The harness stops
 when the ledger approaches $20.
 
+The demo's `/evaluations` page shows these results. `build_report.py` builds its data from the
+result files; run it after a new run (`--check` only compares). A test fails if they disagree.
+
 ## Method
 
 - **Fresh state per scenario:** a new SQLite database seeded for Monday

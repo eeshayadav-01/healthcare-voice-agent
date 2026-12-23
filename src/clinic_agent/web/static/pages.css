@@ -49,12 +49,64 @@
 .sources a { min-height: 36px; display: inline-flex; align-items: center; }
 .sources .mono { font-size: 14px; }
 
+.jump { display: flex; flex-wrap: wrap; gap: 0 24px; margin-top: 20px; font-size: 15px; }
+.jump a { display: inline-flex; align-items: center; min-height: 40px; }
+.badge { display: inline-block; font-size: 14px; font-weight: 600; background: var(--tint); color: var(--deep); border-radius: 999px; padding: 4px 14px; margin-bottom: 14px; }
+.spoken .badge { background: var(--deep); color: #fff; }
+.kind { padding: 32px; }
+.kind h3 { font-size: 19px; margin: 28px 0 6px; }
+.kind p:not(.badge, .note), .two p { max-width: 75ch; }
+.kind .note, .scroll + .note, .points + .note { margin-top: 20px; }
+.kind + .kind { margin-top: 32px; }
+.figures { display: flex; flex-wrap: wrap; gap: 32px 56px; align-items: flex-end; margin: 28px 0; }
+.hist { flex: 3 1 420px; margin: 0; min-width: 0; }
+.hist figcaption { font-weight: 600; margin-bottom: 8px; }
+.bars { display: flex; gap: 4px; height: 220px; border-bottom: 1px solid var(--ink); }
+.bars div { flex: 1 1 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.bars span, .ticks { font-size: 13px; color: var(--muted); }
+.bars i { width: 100%; background: var(--teal); border-radius: 4px 4px 0 0; flex: 0 1 auto; }
+.ticks { display: flex; gap: 4px; padding-top: 6px; }
+.ticks span { flex: 1 1 0; }
+.big { flex: 1 1 220px; display: flex; flex-direction: column; gap: 20px; }
+.big div { display: flex; flex-direction: column-reverse; }
+.big dd { font-size: 44px; font-weight: 500; letter-spacing: -.035em; line-height: 1.1; }
+.big dt { color: var(--muted); }
+.page details { margin-top: 20px; }
+.page summary { min-height: 40px; cursor: pointer; font-weight: 600; color: var(--teal); }
+.scroll { overflow-x: auto; margin-top: 20px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.scroll table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 15px; }
+.scroll th, .scroll td { text-align: left; vertical-align: top; padding: 12px 16px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.scroll thead th { color: var(--muted); font-weight: 600; }
+.scroll tbody th { font-weight: 600; }
+.scroll tbody th.mono { font-weight: 400; font-size: 14px; }
+.scroll table.slim { min-width: 0; }
+.scroll tbody tr:last-child > * { border-bottom: 0; }
+.points { margin-top: 20px; display: flex; flex-direction: column; gap: 10px; max-width: 80ch; }
+.points li { padding-left: 16px; border-left: 3px solid var(--line); }
+.changes, .protects { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr)); gap: 32px 40px; margin-top: 28px !important; }
+.changes { grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); }
+.change { border-top: 1px solid var(--ink); padding-top: 16px; }
+.change h3, .protects h3 { font-size: 18px; margin: 0 0 12px; }
+.change dl > div { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 12px; align-items: start; margin-bottom: 12px; }
+.change dt { font-weight: 600; line-height: 1.1; }
+.change dd { font-size: 14px; color: var(--muted); }
+.change i { display: block; height: 14px; min-width: 2px; margin-bottom: 4px; background: var(--teal); border-radius: 0 4px 4px 0; }
+.change i.was { background: #A9B2B8; }
+.protects > div { border-top: 1px solid var(--line); padding-top: 14px; }
+.protects h3 { margin-bottom: 4px; }
+.protects p, .muted { color: var(--muted); }
+.two { display: flex; flex-wrap: wrap; gap: 40px 56px; }
+.two > div { flex: 1 1 420px; min-width: 0; }
+.two p + p { margin-top: 12px; }
+.page pre { margin: 12px 0; padding: 18px; font: 14px/1.8 "IBM Plex Mono", ui-monospace, monospace; background: var(--ink); color: #F4F2EC; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 @media (max-width: 900px) {
   .page { padding-top: 32px; }
   .page h2 { font-size: 28px; }
   .parts { grid-template-columns: minmax(0, 1fr); }
   .partlist { border-right: 0; border-bottom: 1px solid var(--line); }
   .part { padding: 24px 20px; }
+  .kind { padding: 24px 18px; }
 }
 @media (max-width: 760px) {
   /* The drawing would be too small to read, so the same path is a list. */

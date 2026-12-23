@@ -257,6 +257,10 @@ def create_web_app(
     def architecture() -> HTMLResponse:
         return HTMLResponse(pages.architecture(BACKEND_TIMEOUT_S), headers=NO_CACHE)
 
+    @app.get("/evaluations")
+    def evaluations() -> HTMLResponse:
+        return HTMLResponse(pages.evaluations(), headers=NO_CACHE)
+
     probe: LLMProvider = provider_factory()  # mode is fixed for the process lifetime
 
     @app.get("/api/config")
