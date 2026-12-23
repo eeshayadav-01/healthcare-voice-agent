@@ -502,6 +502,7 @@ async function startListening() {
       ui.listen = false;
       setPhase("idle", "I stopped listening. Press Talk or Space to go on");
     },
+    onEnded: endedByServer,
     onError: () => {
       reportTiming(session, { recognition: "error" });
       hearingFailed(HEARING_DOWN);
@@ -550,8 +551,7 @@ async function sendTurn(text, source, marks = {}, heard = {}) {
   } catch (err) {
     if (ui.session !== session) return;
     if (err.status === 404 || err.status === 409) { // expired, or ended elsewhere: no use trying again
-      addMsg("note", err.message);
-      return endCall();
+      return endedByServer(err.message);
     }
     addMsg("note", "I couldn't reach the assistant. Please try again.", "degraded");
     setPhase("idle", "Type or say it again");
@@ -673,6 +673,13 @@ function endCall(withSummary = true) {
   return showSummary(session);
 }
 
+// The call expired, was ended elsewhere or reached a limit of the public demo.
+function endedByServer(why) {
+  addMsg("note", why);
+  warn(why);
+  return endCall();
+}
+
 async function showSummary(session) {
   ui.shown = session;
   $("sumLine").textContent = "Adding it up…";
@@ -762,7 +769,7 @@ $("textForm").onsubmit = (e) => {
 };
 $("outage").onchange = (e) => setOutage(e.target.checked);
 $("resetBtn").onclick = async () => {
-  if (!confirm("Reset all demo appointments to the seed data?")) return;
+  if (!confirm("Reset the demo appointments to the seed data?")) return;
   await api("/api/reset", {}).then(() => warn("Demo data was reset."), (err) => warn(`Demo data couldn't be reset: ${err.message}`));
 };
 document.addEventListener("keydown", (e) => {
@@ -788,6 +795,8 @@ const configured = api("/api/config").then((c) => {
   $("stateHint").textContent = READY_HINT();
   $("outageRow").hidden = !c.faults_enabled;
   $("resetRow").hidden = !c.reset_enabled;
+  if (c.own_data) $("resetNote").textContent = "Your calls use your own copy of the demo data. Reset it before repeating a call. It is deleted after 30 minutes without use.";
+  if (c.closed) warn(c.closed);
   ui.faults = c.faults_enabled;
   if (c.mode !== "live") $("modeLine").textContent = ui.about = "Offline stand-in: replies are rule-based, not Claude's";
 }).catch(() => {});

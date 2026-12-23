@@ -18,21 +18,25 @@ the fault switch makes that transport fail on demand.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from clinic_agent import pricing
+from clinic_agent.agent import guardrails
 from clinic_agent.agent.engine import ConversationEngine
 from clinic_agent.agent.factory import build_engine, build_provider
 from clinic_agent.agent.llm import LLMProvider
@@ -46,14 +50,17 @@ from clinic_agent.observability import configure_logging, emit, notify, watch
 from clinic_agent.speech import speech_segments
 from clinic_agent.tools.client import ClinicClient
 from clinic_agent.tools.faq import FaqKnowledgeBase
-from clinic_agent.web import pages
-from clinic_agent.web.listening import BYTES_PER_S, Listener
+from clinic_agent.web import pages, visitors
+from clinic_agent.web.budget import CALL_ROOM_USD, TURN_ROOM_USD, BudgetedProvider, DailyBudget
+from clinic_agent.web.listening import BYTES_PER_S, MAX_LISTEN_S, Listener
 from clinic_agent.web.scenarios import load_scenarios
 from clinic_agent.web.trace import Trace
 
 STATIC = Path(__file__).parent / "static"
 MAX_SESSIONS = 50
 SESSION_TTL_S = 30 * 60
+SWEEP_S = 60.0
+MAX_BODY_BYTES = 64_000  # the page sends at most 2,000 characters
 
 
 NO_CACHE = {"Cache-Control": "no-cache"}  # keep a copy, but check it's current before using it
@@ -98,6 +105,37 @@ class FaultSwitch(httpx.AsyncBaseTransport):
             await asyncio.sleep(SLOW_FAULT_S)
             return await self.inner.handle_async_request(request)
         raise httpx.ConnectError("simulated backend outage", request=request)
+
+
+# The pages load nothing from elsewhere and are not meant to be framed.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                               "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+}
+
+
+class SafeHttp:
+    """Adds the security headers, and refuses bodies far larger than the page sends."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = Headers(scope=scope)
+        length = headers.get("content-length", "0")
+        if "transfer-encoding" in headers or not length.isdigit() or int(length) > MAX_BODY_BYTES:
+            return await JSONResponse({"detail": "That request is too large."}, 413)(scope, receive, send)
+
+        async def with_headers(message):
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message).update(SECURITY_HEADERS)
+            await send(message)
+
+        await self.app(scope, receive, with_headers)
 
 
 def _foreign(headers: Headers) -> bool:
@@ -149,7 +187,17 @@ class Session:
     hearing: set[Listener] = field(default_factory=set)  # open now, so their audio isn't in the trace yet
     listener: object | None = None  # whoever may listen now; a new listener replaces it
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    started: float = field(default_factory=time.monotonic)
     last_used: float = field(default_factory=time.monotonic)
+    address: str = ""  # public demo only, to count calls
+    visitor: visitors.Visitor | None = None
+
+    def in_progress(self) -> bool:
+        now = time.monotonic()
+        return not (self.hung_up or self.trace.ended_by or now - self.last_used > visitors.IDLE_CALL_S)
+
+    def too_long(self) -> bool:
+        return time.monotonic() - self.started > visitors.MAX_CALL_S or self.trace.turn >= visitors.MAX_CALL_TURNS
 
 
 class TurnIn(BaseModel):
@@ -194,6 +242,16 @@ def create_web_app(
     settings = settings or load_settings()
     clock = clock or SystemClock()
     backend = create_app(settings, clock)
+
+    def seed_database(path: Path) -> date:
+        ref = settings.reference_date or clinic_today(clock)
+        conn = connect(path)
+        try:
+            reset_database(conn, ref)
+        finally:
+            conn.close()
+        return ref
+
     faq = FaqKnowledgeBase.load(FAQ_PATH)
     scenarios = [s.model_dump(exclude_none=True) for s in load_scenarios(SCENARIOS_PATH)]
     provider_factory = provider_factory or (lambda: build_provider(settings))
@@ -201,9 +259,33 @@ def create_web_app(
         deepgram = Deepgram(settings.deepgram_api_key)
     sessions: dict[str, Session] = {}
 
-    app = FastAPI(title="Sunrise Family Clinic voice receptionist (demo)")
+    public = settings.public
+    # In the public demo: the spending cap, a database for each visitor, and limits on calls.
+    budget = DailyBudget(settings.spend_path, settings.daily_cap_usd, clock) if public else None
+    guests = visitors.Visitors(settings.db_path.parent / "visitors", seed_database) if public else None
+    calls = visitors.CallCounter()
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI):
+        async def sweep() -> None:
+            while True:
+                await asyncio.sleep(SWEEP_S)
+                evict()
+
+        sweeping = asyncio.create_task(sweep()) if public else None
+        yield
+        if sweeping:
+            sweeping.cancel()
+            guests.clear()
+
+    app = FastAPI(
+        title="Sunrise Family Clinic voice receptionist (demo)", lifespan=lifespan,
+        **({"docs_url": None, "redoc_url": None, "openapi_url": None} if public else {}),
+    )
     app.add_middleware(SameSiteOnly)
-    if settings.expose_backend:
+    if public:  # not locally: the API docs load their scripts from elsewhere
+        app.add_middleware(SafeHttp)
+    if settings.expose_backend and not public:
         # Debugging only: no authentication, and it trusts any patient_id.
         app.mount("/clinic", backend)  # inspect the mock backend at /clinic/docs
     app.mount("/static", FreshStaticFiles(directory=STATIC), name="static")
@@ -218,6 +300,8 @@ def create_web_app(
     def get(session_id: str) -> Session:
         s = peek(session_id)
         s.last_used = time.monotonic()
+        if s.visitor:
+            s.visitor.last_used = s.last_used
         return s
 
     def get_open(session_id: str) -> Session:
@@ -231,8 +315,30 @@ def create_web_app(
         now = time.monotonic()
         for sid in [k for k, s in sessions.items() if now - s.last_used > SESSION_TTL_S]:
             sessions.pop(sid, None)
+        if guests:
+            guests.sweep()
         while len(sessions) >= MAX_SESSIONS:
-            sessions.pop(min(sessions, key=lambda k: sessions[k].last_used))
+            # In the public demo the calls in progress are far fewer than this, so none is cut off.
+            sessions.pop(min(sessions, key=lambda k: (public and sessions[k].in_progress(), sessions[k].last_used)))
+
+    def refusal(address: str) -> tuple[int, str] | None:
+        """Why the public demo can't take another call from this address now."""
+        if not budget.has_room(CALL_ROOM_USD):
+            return 503, visitors.CAP_REACHED
+        if not calls.allows(address):
+            return 429, visitors.TOO_MANY
+        now = [s.address for s in sessions.values() if s.in_progress()]
+        if len(now) >= visitors.MAX_CALLS_AT_ONCE or now.count(address) >= visitors.MAX_CALLS_AT_ONCE_EACH:
+            return 503, visitors.BUSY
+        return None
+
+    def over_limit(s: Session, needed_usd: float) -> str | None:
+        """Why a call in the public demo can't go on."""
+        if not public:
+            return None
+        if s.too_long():
+            return visitors.CALL_TOO_LONG
+        return None if budget.has_room(needed_usd) else visitors.CAP_REACHED
 
     def snapshot(s: Session) -> dict:
         st = s.engine.state
@@ -270,7 +376,8 @@ def create_web_app(
     @app.get("/api/config")
     def config() -> dict:
         return {"mode": probe.mode, "model": probe.model, "faults_enabled": settings.enable_fault_injection,
-                "reset_enabled": settings.enable_admin,
+                "reset_enabled": settings.enable_admin or public, "own_data": public,
+                "closed": visitors.CAP_REACHED if public and not budget.has_room(CALL_ROOM_USD) else None,
                 "voice": deepgram is not None,
                 "clinic_today": clinic_today(clock).isoformat()}
 
@@ -279,16 +386,28 @@ def create_web_app(
         return scenarios
 
     @app.post("/api/sessions")
-    def new_session() -> dict:
+    async def new_session(request: Request, response: Response) -> dict:
         evict()
-        faults = FaultSwitch(httpx.ASGITransport(app=backend))
+        clinic, address, visitor = backend, "", None
+        if public:
+            address = visitors.address_of(request, settings.client_ip_header)
+            if no := refusal(address):
+                raise HTTPException(*no)
+            calls.count(address)
+            cookie, visitor = guests.find_or_create(request.cookies.get(visitors.COOKIE))
+            response.set_cookie(visitors.COOKIE, cookie, secure=True, httponly=True, samesite="lax", path="/")
+            clinic = visitors.with_database(backend, visitor.db_path)
+        faults = FaultSwitch(httpx.ASGITransport(app=clinic))
         client = ClinicClient(
             httpx.AsyncClient(transport=faults, base_url="http://clinic.local", timeout=BACKEND_TIMEOUT_S),
             timeout_s=BACKEND_TIMEOUT_S,
         )
         provider = provider_factory()
+        if budget:
+            provider = BudgetedProvider(provider, budget)
         engine = build_engine(provider, client, faq, clock)
-        s = sessions[engine.session_id] = Session(engine, client, faults, Reply(engine.greeting), Trace(clinic_today(clock)))
+        s = sessions[engine.session_id] = Session(engine, client, faults, Reply(engine.greeting), Trace(clinic_today(clock)),
+                                                address=address, visitor=visitor)
         watch(engine.session_id, s.trace)
         emit(engine.session_id, "session_started", mode=provider.mode, model=provider.model)
         return {"session_id": engine.session_id, "greeting": engine.greeting,
@@ -299,6 +418,9 @@ def create_web_app(
         s = get_open(session_id)
         async with s.lock:  # one turn at a time per call
             get_open(session_id)  # the caller may have hung up while this waited
+            # An emergency is always answered: the fixed message costs nothing.
+            if (why := over_limit(s, TURN_ROOM_USD)) and not guardrails.detect_emergency(body.text):
+                raise HTTPException(409, why)
             over = s.trace.ended_ms is not None
             s.trace.record("turn_started", {"source": body.source})
             try:
@@ -342,15 +464,22 @@ def create_web_app(
             raise HTTPException(503, "Voice is not available.")
         if reply.speech != "not_requested":
             raise HTTPException(409, "That reply was already spoken.")
-        reply.speech = "partial"
         words = " ".join(speech_segments(reply.text))
+        hold = budget.hold(pricing.speech_usd(len(words))) if budget else None
+        if budget and not hold:
+            raise HTTPException(503, "Voice is not available.")
+        reply.speech = "partial"
         audio = deepgram.speak(words)
         try:
             first = await anext(audio)
         except VoiceUnavailable as exc:
+            if hold:
+                hold.settle(0.0)
             emit(session_id, "speech_failed", error_type=str(exc))
             raise HTTPException(503, "Voice is not available.") from None
         notify(session_id, "speech_requested", {"characters": len(words)})  # billed from here on, even if cut off
+        if hold:
+            hold.settle(hold.usd)
 
         async def stream():
             try:
@@ -374,9 +503,17 @@ def create_web_app(
         if s is None or _foreign(ws.headers) or s.engine.state.transferred or s.trace.ended_by:
             await ws.close()  # before accept: refuses the connection
             return
-        s.last_used = time.monotonic()
+        get(session_id)  # it is in use
         me = s.listener = object()
         await ws.accept()
+        hold = budget.hold(pricing.listening_usd(MAX_LISTEN_S)) if budget else None
+        why = over_limit(s, TURN_ROOM_USD) or (visitors.CAP_REACHED if budget and not hold else None)
+        if why:
+            if hold:
+                hold.settle(0.0)
+            await ws.send_json({"type": "ended", "text": why})
+            await ws.close()
+            return
         reason, error, listener = "error", None, None
         try:
             if deepgram is None:
@@ -394,6 +531,8 @@ def create_web_app(
             reason = "closed"  # the page went away while we were writing to it
         s.hearing.discard(listener)
         seconds = listener.audio_bytes / BYTES_PER_S if listener else 0.0
+        if hold:
+            hold.settle(pricing.listening_usd(seconds))
         emit(session_id, "listening_ended", reason=reason, error_type=error, detail={"audio_seconds": round(seconds, 2)})
         if reason != "closed":
             try:
@@ -449,16 +588,22 @@ def create_web_app(
         return summary_of(s)
 
     @app.post("/api/reset")
-    def reset() -> dict:
+    async def reset(request: Request) -> dict:
+        """Back to the seed data. In the public demo: the visitor's own data only."""
+        if public:
+            if visitor := guests.find(request.cookies.get(visitors.COOKIE)):
+                for sid in [k for k, s in sessions.items() if s.visitor is visitor]:
+                    sessions.pop(sid).engine.hang_up()
+                guests.reset(visitor)
+            return {"ok": True}
         if not settings.enable_admin:
             raise HTTPException(403, "Admin endpoints are disabled.")
-        conn = connect(settings.db_path)
-        try:
-            ref = settings.reference_date or clinic_today(clock)
-            reset_database(conn, ref)
-        finally:
-            conn.close()
+        ref = seed_database(settings.db_path)
         sessions.clear()
         return {"ok": True, "reference_date": ref.isoformat()}
+
+    @app.get("/healthz")
+    async def healthz() -> dict:
+        return {"ok": True}
 
     return app
