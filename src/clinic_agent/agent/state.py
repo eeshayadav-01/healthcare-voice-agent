@@ -201,11 +201,13 @@ class SessionState:
         return True
 
     def take_pending(self) -> PendingOperation:
-        """Remove the pending identity check once it has been carried out."""
+        """Remove the pending identity check or handoff once it has been carried out; settle() says how it went."""
         assert self.pending is not None
         op, self.pending = self.pending, None
-        self.log("operation_completed", operation_id=op.id, kind=op.kind)
         return op
+
+    def settle(self, op: PendingOperation, ok: bool) -> None:
+        self.log("operation_completed" if ok else "operation_failed", operation_id=op.id, kind=op.kind)
 
     def invalidate_pending(self, reason: str) -> None:
         if self.pending is not None:

@@ -153,7 +153,9 @@ class Session:
     client: ClinicClient
     faults: FaultSwitch
     reply: Reply
-    trace: Trace = field(default_factory=Trace)
+    trace: Trace
+    hung_up: bool = False  # by the caller; trace.ended_by keeps whoever ended the call first
+    hearing: set[Listener] = field(default_factory=set)  # open now, so their audio isn't in the trace yet
     listener: object | None = None  # whoever may listen now; a new listener replaces it
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     last_used: float = field(default_factory=time.monotonic)
@@ -229,7 +231,7 @@ def create_web_app(
     def get_open(session_id: str) -> Session:
         """For requests that cost money: refused once the caller has hung up."""
         s = get(session_id)
-        if s.trace.ended_by == "caller":
+        if s.hung_up:
             raise HTTPException(409, "This call has ended. Start a new call.")
         return s
 
@@ -277,7 +279,7 @@ def create_web_app(
         )
         provider = provider_factory()
         engine = build_engine(provider, client, faq, clock)
-        s = sessions[engine.session_id] = Session(engine, client, faults, Reply(engine.greeting))
+        s = sessions[engine.session_id] = Session(engine, client, faults, Reply(engine.greeting), Trace(clinic_today(clock)))
         watch(engine.session_id, s.trace)
         emit(engine.session_id, "session_started", mode=provider.mode, model=provider.model)
         return {"session_id": engine.session_id, "greeting": engine.greeting,
@@ -288,9 +290,16 @@ def create_web_app(
         s = get_open(session_id)
         async with s.lock:  # one turn at a time per call
             get_open(session_id)  # the caller may have hung up while this waited
+            over = s.trace.ended_ms is not None
             s.trace.record("turn_started", {"source": body.source})
-            result = await s.engine.handle(body.text)
+            try:
+                result = await s.engine.handle(body.text)
+            except Exception as exc:
+                s.trace.record("turn_failed", {"error_type": type(exc).__name__})
+                raise
             reply = s.reply = Reply(result.reply)
+            if over or s.hung_up:
+                reply.speech = "sent"  # text only: speech after the call's last words would be new spending
             s.trace.replied(reply.id)
             if result.ended:
                 s.trace.end("agent")
@@ -368,11 +377,13 @@ def create_web_app(
                     ws, flux, asked=s.reply.text, confirming=s.engine.state.pending is not None,
                     still_wanted=lambda: sessions.get(session_id) is s and s.listener is me,
                 )
+                s.hearing.add(listener)
                 reason = await listener.run()
         except* VoiceUnavailable as failed:
             error = _label(failed)
         except* (WebSocketDisconnect, RuntimeError):
             reason = "closed"  # the page went away while we were writing to it
+        s.hearing.discard(listener)
         seconds = listener.audio_bytes / BYTES_PER_S if listener else 0.0
         emit(session_id, "listening_ended", reason=reason, error_type=error, detail={"audio_seconds": round(seconds, 2)})
         if reason != "closed":
@@ -409,8 +420,9 @@ def create_web_app(
         return peek(session_id).trace.timeline(after)
 
     def summary_of(s: Session) -> dict:
-        # A turn cut off by hanging up still finishes on the server, and may still change something.
-        return {**s.trace.summary(s.engine.state), "turn_in_progress": s.lock.locked()}
+        # A turn cut off by hanging up still finishes the step it is on, which may change something.
+        hearing = sum(listener.audio_bytes for listener in s.hearing) / BYTES_PER_S
+        return {**s.trace.summary(s.engine.state, hearing), "turn_in_progress": s.lock.locked()}
 
     @app.get("/api/sessions/{session_id}/summary")
     async def summary(session_id: str) -> dict:
@@ -420,6 +432,8 @@ def create_web_app(
     async def end(session_id: str) -> dict:
         """The caller hung up. Safe to repeat, and after the agent has ended the call."""
         s = get(session_id)
+        s.hung_up = True
+        s.engine.hang_up()
         s.trace.end("caller")
         s.listener = None  # stops anyone still listening
         return summary_of(s)

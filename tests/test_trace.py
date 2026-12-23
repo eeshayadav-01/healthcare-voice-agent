@@ -17,7 +17,7 @@ from clinic_agent.web import server
 from clinic_agent.web import trace as trace_module
 from clinic_agent.web.trace import HIDDEN, Trace, masked_input, masked_output
 
-from .conftest import JAMES, MARIA_1, booked_count, free_slot_ids
+from .conftest import JAMES, MARIA_1, REF_DATE, booked_count, free_slot_ids
 from .test_voice_web import deepgram, listen, messages, new_call, short_holds  # noqa: F401
 from .test_voice_web import web as voice_web  # noqa: F401
 from .test_web import script, start, turn, web  # noqa: F401
@@ -96,7 +96,7 @@ async def test_unknown_sessions_and_bad_cursors_are_refused(web):
 
 def test_a_very_long_call_drops_old_events_but_keeps_its_totals(monkeypatch):
     monkeypatch.setattr(trace_module, "MAX_EVENTS", 10)
-    t = Trace()
+    t = Trace(REF_DATE)
     for _ in range(25):
         t.record("llm_call", {"model": "claude-opus-5-5", "output_tokens": 1000, "latency_ms": 5})
     timeline = t.timeline()
@@ -137,7 +137,7 @@ def test_arguments_are_shown_only_if_they_look_as_they_should():
     shown = masked_input({
         "full_name": "Zoë O'Brien-Lee", "date_of_birth": "1990-01-01", "phone": 5305550142, "provider": None,
         "start_date": "2027-01-04", "reason": "caller_requested", "question": "Where?", "earliest_time": ["16:00"],
-    })
+    }, REF_DATE)
     assert shown == {
         "full_name": "Zoë O'Brien-Lee", "date_of_birth": HIDDEN, "phone": HIDDEN, "provider": None,
         "start_date": "2027-01-04", "reason": "caller_requested", "question": "[text, 6 characters]", "earliest_time": HIDDEN,
@@ -150,13 +150,17 @@ def test_arguments_are_shown_only_if_they_look_as_they_should():
     ("James Wilson seventy two", False),
     ("five three zero five five five", False),
     ("a b c d e f", False),
+    ("Maria Garcia Sept", False),
+    ("Garcia, twentyfirst Dec", False),
+    ("M-A-R-C-H", False),
+    ("Maria \u00b2\u00b3", False),
     ("Maria del Carmen de Garcia", True),
     ("Augustine Mayer", True),
     ("Dr. Rajiv Patil", True),
 ])
 def test_a_birthday_or_number_in_words_is_not_shown_as_a_name(name, shown):
-    for field in ("full_name", "provider"):
-        assert masked_input({field: name}) == {field: name if shown else HIDDEN}
+    for field in ("full_name", "last_name"):
+        assert masked_input({field: name}, REF_DATE) == {field: name if shown else HIDDEN}
 
 
 def test_results_keep_what_the_caller_hears_and_drop_the_rest():
@@ -167,7 +171,7 @@ def test_results_keep_what_the_caller_hears_and_drop_the_rest():
 
 
 def test_an_event_or_field_nobody_listed_is_left_out():
-    t = Trace()
+    t = Trace(REF_DATE)
     t.record("brand_new_event", {"name": "Maria"})
     t.record("operation_invalidated", {"reason": "superseded", "patient_id": 7})
     [e] = t.timeline()["events"]
@@ -175,7 +179,7 @@ def test_an_event_or_field_nobody_listed_is_left_out():
 
 
 def test_an_operation_id_made_up_by_the_page_is_not_repeated():
-    t = Trace()
+    t = Trace(REF_DATE)
     t.record("playback_interrupted", {"operation_id": "call 530-555-0142"})
     assert "530" not in json.dumps(t.timeline())
 
@@ -185,7 +189,7 @@ def test_details_go_to_the_observer_and_not_to_the_log(caplog):
     log.addHandler(caplog.handler)
     level, log.level = log.level, logging.INFO
     try:
-        t = Trace()
+        t = Trace(REF_DATE)
         watch("sess_x", t)
         record = emit("sess_x", "tool_call", tool="lookup_faq", ok=True, detail={"args": {"question": "secret"}, "result": {"ok": True}})
         assert "secret" not in json.dumps(record) + caplog.text
@@ -216,14 +220,14 @@ async def test_a_broken_trace_does_not_break_the_call(web, script, service, conn
 def test_the_estimate_matches_what_the_live_evaluation_logged():
     for run in ("20261214-142206-final-d", "20261222-172040-cp10-a"):
         for r in json.loads((RESULTS / run / "results.json").read_text()):
-            t = Trace()
+            t = Trace(REF_DATE)
             for call in r["llm_calls"]:
                 t.record("llm_call", call)
             assert t.cost()["claude_usd"] == pytest.approx(r["cost_usd"], abs=1.1e-5), r["scenario"]
 
 
 def test_voice_is_priced_by_audio_sent_and_characters_spoken():
-    t = Trace()
+    t = Trace(REF_DATE)
     t.record("listening_ended", {"reason": "turn", "audio_seconds": 90.0})
     t.record("speech_requested", {"characters": 500})
     c = t.cost()
@@ -232,7 +236,7 @@ def test_voice_is_priced_by_audio_sent_and_characters_spoken():
 
 
 def test_the_estimate_says_what_it_leaves_out():
-    t = Trace()
+    t = Trace(REF_DATE)
     t.record("llm_call", {"model": "claude-opus-5-5", "served_by": "claude-next", "input_tokens": 10})
     t.record("llm_failure", {"error_type": "timeout", "count": 1})
     assert t.cost()["claude_usd"] == 0 and len(t.cost()["missing"]) == 2
@@ -242,7 +246,7 @@ def test_the_estimate_says_what_it_leaves_out():
     ("empty_reply", False), ("refusal", False), ("max_tool_rounds", False), ("timeout", True), ("turn_deadline", True),
 ])
 def test_only_calls_without_reported_tokens_are_called_missing(kind, unreported):
-    t = Trace()
+    t = Trace(REF_DATE)
     t.record("llm_failure", {"error_type": kind, "count": 1})
     assert bool(t.cost()["missing"]) is unreported and t.llm_failures == 1
 
@@ -305,8 +309,11 @@ async def test_a_change_that_may_have_been_made_is_reported_as_unresolved(web, s
     await web.post(f"/api/sessions/{sid}/faults", json={"backend_down": True, "mode": "lose_response"})
     script += [[("confirm_operation", {"operation_id": op})], "I couldn't confirm it."]
     await turn(web, sid, "yes")
+    # Still true when the session forgets it, because someone else is verified.
+    await web.post(f"/api/sessions/{sid}/faults", json={"backend_down": False})
+    await confirmed(web, script, sid, "James Wilson, November 2 1972", ("verify_patient", JAMES), "Thanks.")
     s = await get(web, sid, "summary")
-    assert s["completed_actions"] == [] and s["unresolved"] == {"kind": "book", "outcome_unknown": True}
+    assert s["completed_actions"] == [] and s["unresolved"] == [{"kind": "book", "outcome_unknown": True}]
 
 
 async def test_an_emergency_answered_without_the_model_has_no_reply_latency(web):
@@ -382,7 +389,199 @@ async def test_refused_speech_costs_nothing_and_a_finished_call_cannot_listen(vo
     assert (await voice_web.get(url)).status_code == 503
     s = (await voice_web.post(f"/api/sessions/{sid}/end")).json()
     assert s["cost"]["speech_usd"] == 0
-    assert (await voice_web.get(url)).status_code == 409
+    r = await voice_web.get(url)
+    assert r.status_code == 409 and "ended" in r.json()["detail"]
     with pytest.raises(websockets.InvalidStatus):
         async with listen(voice_web, sid):
             pass
+
+
+# ------------------------------------------- found in the review of PR #3
+
+
+@pytest.mark.parametrize("field, value, shown", [
+    ("start_date", "1985-03-14", False), ("end_date", "2026-12-01", False), ("start_date", "2027-02-01", True),
+    ("reason", "born_march_fourteenth", False), ("reason", "out_of_scope", True),
+    ("category", "maria_garcia", False), ("category", "crisis", True),
+    ("visit_type", "five_three_zero", False), ("part_of_day", "maria", False), ("part_of_day", "morning", True),
+    ("earliest_time", "19:85", False), ("earliest_time", "16:00", True),
+    ("provider", "chest pain and bleeding", False), ("provider", "Maria Garcia", False),
+    ("provider", "Dr. Patel", True), ("provider", "james okafor", True),
+])
+def test_only_values_the_tool_accepts_are_shown(field, value, shown):
+    assert masked_input({field: value}, REF_DATE) == {field: value if shown else HIDDEN}
+
+
+async def test_a_call_the_agent_ended_cannot_buy_more_speech(voice_web, script, deepgram):  # noqa: F811
+    sid = (await new_call(voice_web))["session_id"]
+
+    async def say():
+        r = await voice_web.post(f"/api/sessions/{sid}/turn", json={"text": "Let me talk to a real person about my bill"})
+        return r, await voice_web.get(f"/api/sessions/{sid}/speech/{r.json().get('reply_id')}")
+
+    script += [[("transfer_to_staff", {"reason": "caller_requested", "caller_intent": "billing", "outstanding_issue": "a bill"})]]
+    r, spoken = await say()
+    assert r.json()["ended"] and spoken.status_code == 200  # the goodbye is part of the call
+    r, spoken = await say()
+    assert r.status_code == 200 and spoken.status_code == 409
+    s = (await voice_web.post(f"/api/sessions/{sid}/end")).json()
+    assert s["ended_by"] == "agent"
+    r, spoken = await say()
+    assert r.status_code == spoken.status_code == 409 and len(deepgram.spoken) == 1
+
+
+@pytest.fixture
+def slow_model(monkeypatch):
+    """The first model call waits until the test lets it go."""
+    entered, go, complete = asyncio.Event(), asyncio.Event(), ScriptedProvider.complete
+
+    async def slow(self, *args):
+        entered.set()
+        await go.wait()
+        return await complete(self, *args)
+    monkeypatch.setattr(ScriptedProvider, "complete", slow)
+    return entered, go
+
+
+async def test_hanging_up_mid_turn_stops_the_model_calls_and_refuses_a_waiting_turn(web, script, slow_model):
+    entered, go = slow_model
+    sid = await start(web)
+    script += [[("list_providers", {})], "Never paid for."]
+    first = asyncio.create_task(turn(web, sid, "who works there?"))
+    await entered.wait()
+    waiting = asyncio.create_task(web.post(f"/api/sessions/{sid}/turn", json={"text": "hello?"}))
+    await asyncio.sleep(0.02)
+    assert (await web.post(f"/api/sessions/{sid}/end")).json()["turn_in_progress"] is True
+    go.set()
+    assert (await first)["reply"] == "" and (await waiting).status_code == 409
+    s = await get(web, sid, "summary")
+    assert script == ["Never paid for."] and s["usage"]["llm_calls"] == 1 and s["turns"]["total"] == 1
+    assert s["turn_in_progress"] is False and s["reply_latency"] is None
+
+
+async def test_hanging_up_does_not_interrupt_a_change_the_caller_confirmed(web, script, service, conn, slow_model):
+    entered, go = slow_model
+    go.set()
+    sid = await start(web)
+    await confirmed(web, script, sid, "Maria Garcia, March 14 1985", ("verify_patient", MARIA_1), "Thanks.")
+    script += [[("book_appointment", {"slot_id": free_slot_ids(service)[0], "visit_type": "follow_up"})]]
+    op = (await turn(web, sid, "book"))["awaiting_confirmation"]
+    await web.post(f"/api/sessions/{sid}/delivered", json={"operation_id": op})
+    script += [[("confirm_operation", {"operation_id": op})], "Never paid for."]
+    before = booked_count(conn)
+    entered.clear()
+    go.clear()
+    yes = asyncio.create_task(turn(web, sid, "yes"))
+    await entered.wait()
+    await web.post(f"/api/sessions/{sid}/end")
+    go.set()
+    await yes
+    assert booked_count(conn) == before + 1 and script == ["Never paid for."]
+    assert [a["kind"] for a in (await get(web, sid, "summary"))["completed_actions"]] == ["book"]
+
+
+async def test_hanging_up_while_listening_counts_the_audio_and_stops_it(voice_web, deepgram):  # noqa: F811
+    sid = (await new_call(voice_web))["session_id"]
+    async with listen(voice_web, sid) as ws:
+        await ws.send(b"\0" * 64000)  # two seconds
+        while not (deepgram.connections and deepgram.connections[0].audio):
+            await asyncio.sleep(0.005)
+        s = (await voice_web.post(f"/api/sessions/{sid}/end")).json()
+        assert s["usage"]["audio_seconds"] == 2.0 and s["cost"]["listening_usd"] > 0
+        await ws.send(b"\0" * 320)
+        assert (await messages(ws))[-1] == {"type": "stopped", "reason": "replaced"}
+    for _ in range(100):
+        if "listening_ended" in names(await get(voice_web, sid, "trace")):
+            break
+        await asyncio.sleep(0.01)
+    assert (await get(voice_web, sid, "summary"))["usage"]["audio_seconds"] == 2.0  # not twice
+
+
+async def test_a_handoff_whose_answer_was_lost_is_unresolved(web, script):
+    sid = await start(web)
+    script += [[("transfer_to_staff", {"reason": "out_of_scope", "caller_intent": "a", "outstanding_issue": "b"})]]
+    op = (await turn(web, sid, "what about my bill"))["awaiting_confirmation"]
+    await web.post(f"/api/sessions/{sid}/delivered", json={"operation_id": op})
+    await web.post(f"/api/sessions/{sid}/faults", json={"backend_down": True, "mode": "lose_response"})
+    script += [[("confirm_operation", {"operation_id": op})], "I couldn't confirm it."]
+    await turn(web, sid, "yes")
+    s, seen = await get(web, sid, "summary"), names(await get(web, sid, "trace"))
+    assert s["unresolved"] == [{"kind": "handoff", "outcome_unknown": True}] and s["completed_actions"] == []
+    assert "operation_failed" in seen and "operation_completed" not in seen
+
+
+def test_a_retry_that_succeeds_settles_the_change_it_retried():
+    t = Trace(REF_DATE)
+    t.record("operation_proposed", {"operation_id": "op_1", "kind": "register"})
+    t.record("operation_unresolved", {"operation_id": "op_1", "kind": "register", "outcome_unknown": True})
+    t.record("unresolved_dropped", {"operation_id": "op_1", "reason": "retried"})
+    t.record("operation_proposed", {"operation_id": "op_2", "kind": "register"})
+    assert len(t.summary(SessionState())["unresolved"]) == 1  # the caller may still say no
+    t.record("operation_completed", {"operation_id": "op_2", "kind": "register"})
+    assert t.summary(SessionState())["unresolved"] == []
+
+
+async def test_a_failed_identity_check_is_not_shown_as_completed(web, script):
+    sid = await start(web)
+    await confirmed(web, script, sid, "Maria Garcia, January 1 1985",
+                    ("verify_patient", {"full_name": "Maria Garcia", "date_of_birth": "1985-01-01"}), "No match.")
+    seen = names(await get(web, sid, "trace"))
+    assert "operation_failed" in seen and "operation_completed" not in seen
+
+
+async def test_a_crashed_turn_is_shown(voice_web, monkeypatch):
+    async def broken(self, *_):
+        raise ValueError("a bug, with private text")
+    monkeypatch.setattr(ScriptedProvider, "complete", broken)
+    sid = (await new_call(voice_web))["session_id"]
+    assert (await voice_web.post(f"/api/sessions/{sid}/turn", json={"text": "hi"})).status_code == 500
+    last = (await get(voice_web, sid, "trace"))["events"][-1]
+    assert (last["event"], last["error_type"]) == ("turn_failed", "ValueError") and "private" not in json.dumps(last)
+    s = await get(voice_web, sid, "summary")
+    assert s["failed_turns"] == 1 and s["turn_in_progress"] is False
+
+
+async def test_a_registration_is_a_completed_action(web, script):
+    sid = await start(web)
+    await turn_with(web, script, sid, "My name is Noah Becker, N-O-A-H, B-E-C-K-E-R", "Thanks.")
+    await confirmed(web, script, sid, "January 12 2002, 530-555-0142", ("register_patient", {
+        "first_name": "Noah", "last_name": "Becker", "date_of_birth": "2002-01-12", "phone": "530-555-0142"}), "Welcome.")
+    assert (await get(web, sid, "summary"))["completed_actions"] == [{"kind": "register"}]
+
+
+async def turn_with(web, script, sid, text, *steps):
+    script += steps
+    return await turn(web, sid, text)
+
+
+def test_steps_start_when_they_started():
+    now = [0.0]
+    t = Trace(REF_DATE, now=lambda: now[0])
+    now[0] = 25.0
+    t.record("llm_call", {"model": "claude-opus-5-5", "latency_ms": 2000})
+    t.record("llm_failure", {"error_type": "timeout", "count": 1, "latency_ms": 20000})
+    assert [(e["start_ms"], e["end_ms"]) for e in t.timeline()["events"]] == [(23000, 25000), (5000, 25000)]
+
+
+async def test_a_failed_model_call_shows_how_long_the_caller_waited(web, monkeypatch):
+    async def slow_failure(self, *_):
+        await asyncio.sleep(0.05)
+        raise LLMUnavailable("timeout")
+    monkeypatch.setattr(ScriptedProvider, "complete", slow_failure)
+    sid = await start(web)
+    await turn(web, sid, "hi")
+    [e] = [e for e in (await get(web, sid, "trace"))["events"] if e["event"] == "llm_failure"]
+    assert e["end_ms"] - e["start_ms"] >= 45
+
+
+async def test_the_state_has_no_events_and_no_patient_id(web, script):
+    sid = await start(web)
+    await confirmed(web, script, sid, "Maria Garcia, March 14 1985", ("verify_patient", MARIA_1), "Thanks.")
+    body = await get(web, sid, "state")
+    assert set(body) == {"state"} and "patient_id" not in json.dumps(body)
+
+
+def test_a_model_that_declined_first_is_named_as_missing_from_the_estimate():
+    t = Trace(REF_DATE)
+    t.record("llm_call", {"model": "claude-opus-5-5", "served_by": "claude-opus-4-8", "input_tokens": 10, "declined_attempts": 1})
+    assert t.cost()["missing"] == ["models that declined before another one answered"]

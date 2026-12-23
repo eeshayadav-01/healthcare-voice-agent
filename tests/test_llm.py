@@ -64,6 +64,20 @@ async def test_text_reply():
     assert turn.text == "Hello" and not turn.tool_calls
 
 
+async def test_a_model_that_declined_first_is_counted():
+    body = message([{"type": "text", "text": "Hello"}])
+    body["model"] = "claude-opus-4-8"
+    tokens = {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+    body["usage"]["iterations"] = [
+        {"type": "message", "model": "claude-opus-5-5", **tokens}, {"type": "fallback_message", "model": "claude-opus-4-8", **tokens},
+    ]
+    turn = await provider_with(lambda r: httpx2.Response(200, json=body)).complete("SYS", [{"role": "user", "content": "hi"}], TOOLS)
+    assert turn.usage["declined_attempts"] == 1 and turn.usage["served_by"] == "claude-opus-4-8"
+    body["usage"]["iterations"] = [{"type": "message", "model": "claude-opus-5-5", **tokens}]  # nobody declined
+    turn = await provider_with(lambda r: httpx2.Response(200, json=body)).complete("SYS", [{"role": "user", "content": "hi"}], TOOLS)
+    assert "declined_attempts" not in turn.usage
+
+
 @pytest.mark.parametrize(("status", "kind"), [(429, "rate_limited"), (529, "http_529"), (401, "auth"), (500, "http_500")])
 async def test_api_errors_map_to_llm_unavailable(status, kind):
     def handler(request):

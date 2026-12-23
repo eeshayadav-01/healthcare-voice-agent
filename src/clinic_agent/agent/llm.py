@@ -124,6 +124,10 @@ class AnthropicProvider:
         # A served-by-fallback turn bills at the fallback model's rates: record which model answered.
         if getattr(resp, "model", None) and resp.model != self.model:
             usage["served_by"] = resp.model
+        # Tokens above are only the answering model's. A model that declined first may be billed too.
+        attempts = [i.type for i in getattr(u, "iterations", None) or []]
+        if "fallback_message" in attempts:
+            usage["declined_attempts"] = attempts.count("message")
         return LLMTurn(resp.content, text, calls, resp.stop_reason or "end_turn", usage)
 
 

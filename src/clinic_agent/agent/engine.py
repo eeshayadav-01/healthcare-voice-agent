@@ -98,6 +98,10 @@ def _unspoken_note(tools: set[str]) -> str:
     )
 
 
+class _HungUp(Exception):
+    """The caller hung up during the turn: no further model call is worth paying for."""
+
+
 @dataclass
 class TurnResult:
     reply: str
@@ -127,6 +131,8 @@ class ConversationEngine:
         self._emergency: str | None = None  # category reported by the model in this turn
         self._unspoken: set[str] = set()  # answers looked up, then replaced by a read-back
         self._answer_owed = False  # this turn's reply should include such an answer
+        self._hung_up = False
+        self._model_called_at: float | None = None  # while waiting for the model
         self._after_end = AFTER_TRANSFER  # said if the caller goes on after the call ended
 
     @property
@@ -147,6 +153,11 @@ class ConversationEngine:
         if pending and operation_id == pending.id and pending.turn == self.state.turn:
             self.state.invalidate_pending("interrupted")
             self._cancel_note = "interrupted"
+
+    def hang_up(self) -> None:
+        """The caller is gone. A turn in progress finishes the step it is on (perhaps
+        saving a change the caller said yes to), but calls the model no more."""
+        self._hung_up = True
 
     # ---------------------------------------------------------------- one turn
 
@@ -210,6 +221,8 @@ class ConversationEngine:
 
         try:
             reply = await asyncio.wait_for(self._tool_loop(calls), timeout=self.deadline_s)
+        except _HungUp:
+            return TurnResult("", mode, 0, ended=self.state.transferred, tool_calls=calls)
         except (LLMUnavailable, TimeoutError) as exc:
             kind = exc.kind if isinstance(exc, LLMUnavailable) else "turn_deadline"
             return await self._degraded(kind, completed_before, calls)
@@ -242,8 +255,12 @@ class ConversationEngine:
 
     async def _tool_loop(self, calls: list[dict]) -> str:
         for round_no in range(1, MAX_TOOL_ROUNDS + 1):
+            if self._hung_up:
+                raise _HungUp
+            self._model_called_at = time.perf_counter()
             with timer() as t:
                 turn = await self.provider.complete(self.system, self.history, self.tools)
+            self._model_called_at = None
             emit(
                 self.session_id, "llm_call", round=round_no, latency_ms=t["ms"], model=self.provider.model,
                 stop_reason=turn.stop_reason, **turn.usage,
@@ -317,7 +334,9 @@ class ConversationEngine:
 
     async def _degraded(self, kind: str, completed_before: set[str], calls: list[dict]) -> TurnResult:
         self.llm_failures += 1
-        emit(self.session_id, "llm_failure", error_type=kind, count=self.llm_failures)
+        waited = self._model_called_at and round((time.perf_counter() - self._model_called_at) * 1000)
+        self._model_called_at = None
+        emit(self.session_id, "llm_failure", error_type=kind, count=self.llm_failures, detail={"latency_ms": waited})
         # A commit request was on its way when the turn was cut short: it may
         # have been written. Keep it for a checked retry, and say so.
         unknown = None
