@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sunrise Family Clinic · AI receptionist demo</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-mic="/static/mic.js">
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">☀</span>
+      <div>
+        <h1>Sunrise Family Clinic</h1>
+        <p>AI receptionist demo · fictional clinic · synthetic data only</p>
+      </div>
+    </div>
+    <span id="modeBadge" class="badge">…</span>
+  </header>
+
+  <main class="layout">
+    <section class="call" aria-label="Call">
+      <div class="callhead">
+        <div id="status" class="status idle" role="status" aria-live="polite">
+          <span class="dot"></span><span id="statusText">Not connected</span>
+        </div>
+        <div class="controls">
+          <button id="startBtn" class="primary">Start call</button>
+          <button id="micBtn" disabled title="Space">🎙 Talk</button>
+          <button id="stopBtn" disabled title="Esc">■ Interrupt</button>
+          <button id="endBtn" disabled>End</button>
+        </div>
+      </div>
+      <div class="toggles">
+        <label><input type="checkbox" id="handsFree" checked> Hands-free (listen again after each reply)</label>
+        <label><input type="checkbox" id="speakReplies" checked> Speak replies</label>
+      </div>
+      <p id="voiceWarn" class="warn" hidden></p>
+
+      <ol id="transcript" class="transcript" aria-live="polite"></ol>
+
+      <form id="textForm" class="textform">
+        <input id="textInput" type="text" placeholder="Type instead of speaking…" autocomplete="off" disabled maxlength="2000">
+        <button type="submit" id="sendBtn" disabled>Send</button>
+      </form>
+    </section>
+
+    <aside class="side" aria-label="Agent internals">
+      <section class="card">
+        <h2>Session state</h2>
+        <dl class="kv">
+          <dt>Verified caller</dt><dd id="kvVerified">–</dd>
+          <dt>Pending change</dt><dd id="kvPending">–</dd>
+          <dt>Last turn</dt><dd id="kvLatency">–</dd>
+          <dt title="From the end of your last word to the first sound of the reply">Voice delay</dt><dd id="kvVoice">–</dd>
+        </dl>
+        <h3>Tool calls (last turn)</h3>
+        <ul id="toolList" class="tools"><li class="muted">none yet</li></ul>
+      </section>
+
+      <section class="card">
+        <h2>Demo controls</h2>
+        <label class="switch"><input type="checkbox" id="outage" disabled> Simulate clinic-system outage</label>
+        <button id="resetBtn" class="ghost">Reset demo data</button>
+      </section>
+
+      <section class="card">
+        <h2>Try saying</h2>
+        <ul id="scenarios" class="scenarios"></ul>
+      </section>
+
+      <section class="card">
+        <h2>Synthetic patients</h2>
+        <table class="ids">
+          <tr><td>Maria Garcia</td><td>1985-03-14</td></tr>
+          <tr><td>Maria Garcia</td><td>1990-07-22</td></tr>
+          <tr><td>James Wilson</td><td>1972-11-02</td></tr>
+          <tr><td>Katherine Lee</td><td>1979-08-05</td></tr>
+          <tr><td>Catherine Li</td><td>1983-02-11</td></tr>
+          <tr><td>Robert Brown</td><td>1955-12-24</td></tr>
+        </table>
+        <p class="muted small">Doctors: Priya Patel, Rajiv Patil, James Okafor.</p>
+      </section>
+    </aside>
+  </main>
+  <script src="/static/voice.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+# Sunrise Family Clinic knowledge file (fictional clinic).
+# This is the ONLY source the agent may use for clinic FAQs. If a question
+# is not answered here, the agent must say it doesn't have that information
+# and offer a staff transfer.
+#
+# keywords: words that signal the topic. Matching is deterministic (see
+# clinic_agent/tools/faq.py); keep keywords specific to avoid false matches.
+
+clinic_name: Sunrise Family Clinic
+
+entries:
+  # The holiday list comes from clinic_agent/clinic_calendar.py, the same
+  # source slot search and booking use, so the FAQ can't disagree with them.
+  # The agent also adds the next closure dates from the clinic calendar.
+  # Listed before "hours" so a tie ("open on Christmas?") goes to this entry.
+  - id: holidays
+    question: Are you open on holidays?
+    keywords: [holiday, holidays, christmas, thanksgiving, new year, years, memorial, labor, independence, july, open, closed]
+    answer: >-
+      {holiday_policy}
+
+  - id: hours
+    question: What are your hours?
+    keywords: [hours, open, opening, close, closing, closed, weekend, saturday, sunday]
+    answer: >-
+      We're open Monday through Friday, 8 AM to 5 PM, and closed for lunch from noon to 1 PM.
+      We're closed on weekends and on {holiday_list}.
+
+  - id: address
+    question: Where are you located?
+    keywords: [address, located, location, where, directions, find]
+    answer: >-
+      We're at 1450 Sunrise Avenue, Suite 200, in Maple Grove. We're on the second floor of the Sunrise Medical Building.
+
+  - id: parking
+    question: Is there parking?
+    keywords: [parking, park, garage, car, lot]
+    answer: >-
+      Free parking is available in the garage behind the building. Bring your ticket to the front desk for validation.
+      Accessible spaces are on the ground level next to the elevator.
+
+  - id: insurance
+    question: What insurance do you accept?
+    keywords: [insurance, insurer, plan, coverage, covered, accept, aetna, cigna, medicare, medicaid, blue, united, kaiser, network]
+    answer: >-
+      We accept Aetna, Blue Cross Blue Shield, Cigna, UnitedHealthcare, and Medicare.
+      We don't currently accept Medicaid or Kaiser plans. For questions about your specific coverage, please check with your insurer.
+
+  - id: new_patients
+    question: Are you accepting new patients, and what should new patients bring?
+    keywords: [new, bring, accepting, register, registration, paperwork]
+    answer: >-
+      Yes, we're accepting new patients. Please arrive 15 minutes early and bring a photo ID, your insurance card,
+      and a list of your current medications.
+
+  - id: cancellation_policy
+    question: What is your cancellation policy?
+    keywords: [cancellation, cancel, policy, fee, notice, no-show, noshow, missed]
+    answer: >-
+      Please give us at least 24 hours' notice if you need to cancel or reschedule.
+      Late cancellations or missed appointments may have a 25 dollar fee.
+
+  - id: late_arrival
+    question: What happens if I'm late?
+    keywords: [late, running, arrive, arrival, delayed]
+    answer: >-
+      If you arrive more than 15 minutes late, we may need to reschedule your appointment so other patients aren't delayed.
+
+  - id: telehealth
+    question: Do you offer telehealth or video visits?
+    keywords: [telehealth, video, virtual, online, remote, zoom, phone visit]
+    answer: >-
+      We don't currently offer telehealth or video visits. All appointments are in person.
+
+  - id: prescriptions
+    question: Can I get a prescription refill?
+    keywords: [prescription, refill, medication, medicine, pharmacy, rx]
+    answer: >-
+      Prescription refill requests are handled by our clinical staff. I can't process refills, but I can transfer you to staff.
+
+  - id: test_results
+    question: Can I get my lab or test results?
+    keywords: [results, lab, labs, test, bloodwork, blood]
+    answer: >-
+      Test results are shared by your provider or our clinical staff. I can't access results, but I can transfer you to staff.
+
+  - id: languages
+    question: What languages do you offer?
+    keywords: [language, languages, spanish, interpreter, translator, translation]
+    answer: >-
+      Our staff speak English and Spanish, and we can arrange a phone interpreter for other languages if you let us know when booking.
