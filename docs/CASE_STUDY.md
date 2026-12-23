@@ -9,7 +9,7 @@ Eesha Bandaru, December 2026
 - **Problem:** A language model handles open-ended conversation well, but its output is probabilistic. Identity checks and appointment changes need deterministic guarantees.
 - **System:** A browser-based voice receptionist for a fictional clinic. Claude manages the conversation, Deepgram provides speech recognition and synthesis, and a Python application enforces the business rules.
 - **Key design decision:** The model can only propose a change. The application reads the validated details back, and commits only if the caller's next turn is an unambiguous yes.
-- **Most significant defect:** A pending booking remained confirmable across unrelated turns, so a yes to a different question could have authorized it. I found it by analyzing a call in which nothing had visibly failed.
+- **Most significant defect:** A pending booking remained confirmable across unrelated turns, so a yes to a different question could have authorized it. A code review and the analysis of a test call exposed it before any incorrect booking occurred.
 - **Results:** 18 of 19 live text calls passed. The remaining failure was traced to the evaluation harness. In separate voice calls, the median delay was 3.7 s over 16 turns.
 - **Scope:** An engineering demonstration with synthetic data. It is not HIPAA compliant and has not been clinically validated.
 
@@ -79,7 +79,7 @@ Three problems required specific handling:
 - **Short utterances.** In tests with synthetic voices, Flux lost 11 of 48 lone yes or no clips that followed digital silence. With low-level noise added, it lost 0 of 96, so the browser mixes faint noise into the microphone signal.
 - **Playback state.** A read-back can be confirmed only after its audio has finished playing. If the caller interrupts it, the pending change is cancelled.
 
-The microphone is muted while the agent speaks. This half-duplex design avoids echo without echo cancellation, but callers must interrupt with a button or the Esc key.
+The microphone is muted while the agent speaks. This half-duplex design prevents the agent from transcribing its own speech, but callers must interrupt with a button or the Esc key.
 
 ## 6. LLM orchestration and tool calling
 
@@ -132,7 +132,7 @@ I also review every transcript of the live text evaluation, including the passin
 
 ### Stale confirmation across conversation turns
 
-- **Symptom:** No visible error. In a test call, a booking for Maria Garcia had been read back when the caller switched to Robert Brown. Her booking stayed pending through three turns of yes or no questions about him.
+- **Symptom:** No visible error. A code review and a test call both exposed the weakness. In the call, a booking for Maria Garcia had been read back when the caller switched to Robert Brown. Her booking stayed pending through three turns of yes or no questions about him.
 - **Root cause:** After a read-back had played, the operation stayed confirmable until something replaced it. The session state recorded that the caller had said yes, but not which question the yes answered.
 - **Detection gap:** The model did not attempt to confirm the stale booking, so the final result was correct. The protection depended on model behavior rather than on an enforced invariant.
 - **Resolution:** The application now generates the read-back and binds authorization to it. A proposal survives only into the caller's next turn, and only if that turn is an unambiguous yes. Any other response cancels it. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/5c2cd33))
@@ -230,6 +230,7 @@ Current limitations:
 
 - Identity verification is simulated.
 - Callers cannot interrupt by voice, and there is no telephony integration.
+- Voice responses are still slow for a conversation, with a median delay of 3.7 s.
 - Slow spelling remains unreliable: 4 of 12 synthetic clips were cut short in the last measurement.
 - Emergency detection and medical refusals were tested with a small number of phrasings.
 - Audio is sent to Deepgram and text to Claude. This is acceptable for synthetic data, but real patient data would require the appropriate agreements.

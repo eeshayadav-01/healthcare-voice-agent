@@ -863,7 +863,8 @@ integrity.
 
 - **Half-duplex turn-taking:** the microphone is muted while the agent
   speaks, so the agent cannot transcribe itself. This avoids echo problems
-  without echo cancellation, at the cost of natural barge-in.
+  without relying on the browser's echo cancellation (which the page also requests), at the
+  cost of natural barge-in.
 - **Interruption:** the caller interrupts with a button or Esc; playback
   stops and listening starts.
 - **Read-back delivery is reported by the transport:** only a reply that is

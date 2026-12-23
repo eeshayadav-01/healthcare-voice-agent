@@ -5,6 +5,7 @@
 .page h2 { font-size: 34px; font-weight: 500; letter-spacing: -.025em; line-height: 1.15; }
 .page h2 + * { margin-top: 12px; }
 .page .lead { max-width: 68ch; }
+.lead + .note { margin-top: 12px; }
 .page a, .page dd, .page td { overflow-wrap: anywhere; }
 
 .diagram { margin: 32px 0 0; }

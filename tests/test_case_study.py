@@ -46,7 +46,7 @@ def claims() -> list[str]:
         f"| {t['passed']} of {t['scenarios']} | {t['scenarios']} scripted calls", f"median {s(t['median_ms'])}, 90th percentile {s(t['p90_ms'])} | {t['turns']} turns",
         f"${t['cost_per_call_usd']:.3f} on average | {t['scenarios']} calls",
         f"median {s(v['median_ms'])}, range {v['min_ms'] / 1000:.1f} to {s(v['max_ms'])} | {v['turns']} turns in {v['calls']} calls, one speaker",
-        f"remains {t['passed']} of {t['scenarios']}", "one run passed 19 of 19 while",  # checked below
+        f"a median delay of {s(v['median_ms'])}", f"remains {t['passed']} of {t['scenarios']}", "one run passed 19 of 19 while",  # checked below
         "the 5 second limit",
     ]
 

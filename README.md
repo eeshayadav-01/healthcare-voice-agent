@@ -199,7 +199,8 @@ Latest live text run, 2026-12-22 (measured; details and every transcript in
 | Latency per caller turn (engine, text in to text out) | median 1.1 s, p90 2.6 s |
 | Latency per model call | median 0.9 s, p90 1.5 s |
 
-Voice adds speech recognition, end-of-turn detection and speech synthesis: median 3.7 s over 16 spoken turns in 3 calls, by one speaker.
+Voice was measured separately. Its total delay also includes speech recognition,
+end-of-turn detection and speech synthesis: median 3.7 s over 16 spoken turns in 3 calls, by one speaker.
 
 The first live evaluation (Dec 14) found four problems the scripted tests could not, each now
 fixed with a regression test: the agent offered to book after a 911
