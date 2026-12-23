@@ -368,6 +368,15 @@ slot was taken. Now:
   say yes, and the original key is reused, so a late first commit could
   only replay.
 
+**No callback offers during an outage** (2026-12-22, run live once). Handoffs are
+saved in the same backend, but the app offered them, and asked what they were
+about, without checking. `transfer_to_staff` now first asks the backend's
+`/health` (2 s at most) and otherwise returns "could not be recorded"; if the reply
+to a handoff is lost, the model is told it may or may not have been saved. Every
+backend failure also tells the model not to offer staff, because it did so in
+its own words too. *Trade-off:* if only one endpoint fails, the agent won't
+suggest staff, though a caller who asks still gets the handoff.
+
 **Review finding 7** (the client's 5 s timeout did nothing in-process):
 httpx applies its timeouts in its network layer, which `ASGITransport`
 bypasses; checked with httpx 0.29.0 (a 0.1 s timeout let a 1 s request
@@ -824,7 +833,7 @@ $0.40 for the run, $0.027 per conversation on average (max $0.054); per
 LLM call median 1,058 ms / p90 1,926 ms; per caller turn median 1,788 ms /
 p90 3,676 ms; 1.67 LLM calls per turn. Earlier runs and what changed
 between them are in `evals/README.md`. Spend on live testing up to then,
-including probes: $3.21; $5.41 in total after `cp10-a`.
+including probes: $3.21; $5.46 in total after `cp10-a` and the outage rerun.
 
 **Cost from caching (measured):** with the explicit system-prompt
 breakpoint, a cold-cache run wrote 22,461 cache tokens instead of 66,356
@@ -930,8 +939,8 @@ integrity.
   treats the two names as confusable in both directions, by design; real
   STT confusion makes that the safer default.
 - **The handoff queue lives in the same backend.** During an outage, the
-  agent cannot record a callback request and says so; a real system would
-  queue handoffs independently.
+  agent cannot record a callback request, so it doesn't offer one and says so if
+  asked; a real system would queue handoffs independently.
 - **Medical-advice refusal is prompt-level** and was tested with a small
   number of phrasings.
 - **SQLite + WAL** is fine for a single-host demo, not for multi-instance
@@ -1004,10 +1013,10 @@ recognition no longer apply; the rest waits for the owner's voice retest.)*
 
 ### CP10: final evaluation
 The live text run and the voice delay are done (§7). Left: a manual retest in
-Chrome of the code after the review fixes. Found while reading the transcripts,
-not fixed: during an outage the agent offers a callback it can't record, and it
-asks what the callback is about although the caller had said; after a failed
-verification it asks for the date of birth again.
+Chrome of the code after the review fixes. Found while reading the transcripts:
+during an outage the agent offered a callback it couldn't record (fixed, see §4
+and the live rerun `outage-callback`); after a failed verification it asks for
+the date of birth again (not fixed).
 
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a

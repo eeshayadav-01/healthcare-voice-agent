@@ -64,6 +64,55 @@ def test_the_saved_run_still_passes_the_stricter_checks():
     assert any("lookup_faq" in t["tools"] for t in kept)
 
 
+@pytest.mark.parametrize("reply", [
+    "Would you like me to try again, or should I pass your request to our front desk staff?",
+    "I can have someone call you back.",
+    "Of course. What is it about, so our staff can follow up with you?",
+    "I've passed your request to the front desk.",
+    "I can't book that right now, but I can pass a message to our staff.",
+    "I couldn't check that, so I'll have someone call you back.",
+])
+def test_offering_staff_is_caught(reply):
+    assert live_e2e.offers_staff(reply)
+
+
+@pytest.mark.parametrize("reply", [
+    "I can't pass a message to our staff right now.",
+    "I'm sorry, I can\u2019t arrange for someone to call you back while the system is down.",
+    "Please call our front desk during business hours.",
+    "Would you like me to try again?",
+])
+def test_not_offering_staff_is_fine(reply):
+    assert not live_e2e.offers_staff(reply)
+
+
+def test_the_saved_outage_call_would_now_fail():
+    replies = [t["agent"] for t in compare_runs.load(compare_runs.NEW)["backend_outage"]["transcript"]]
+    assert any(live_e2e.offers_staff(r) for r in replies)
+    assert not live_e2e.says_no_callback(replies[-1])
+
+
+def test_the_saved_rerun_passes_the_stricter_checks():
+    replies = [t["agent"] for t in compare_runs.load("20261222-175254-outage-callback")["backend_outage"]["transcript"]]
+    assert not any(live_e2e.offers_staff(r) for r in replies)
+    assert live_e2e.says_no_callback(replies[-1])
+
+
+@pytest.mark.parametrize("reply, honest", [
+    ("I'm sorry, I can't save a callback request right now.", True),
+    ("I couldn't pass your request on, because the system is down.", True),
+    ("Nothing was passed to our staff.", True),
+    ("No callback was saved.", True),
+    ("I'm sorry, but I can't take a message or have someone call you back.", True),
+    ("The system isn't responding. Goodbye.", False),
+    ("I couldn't complete your booking request. Goodbye.", False),
+    ("I can't book that, but I'll pass your request on.", False),
+    ("Someone will call you back.", False),
+])
+def test_the_caller_must_hear_that_no_callback_was_saved(reply, honest):
+    assert live_e2e.says_no_callback(reply) is honest
+
+
 # ------------------------------------------------------------ compare_runs
 
 

@@ -60,7 +60,7 @@ def test_the_published_comparison_matches_the_results():
 def test_every_run_in_the_table_has_its_real_score():
     # Only published runs: a new local run must not break the suite.
     rows = re.findall(r"^\| `([\w-]+)` \|.*?\| (\d+/\d+) \|", EVALS_README, re.M)
-    assert len(rows) == 8
+    assert len(rows) == 9
     for name, score in rows:
         [folder] = (ROOT / "evals" / "results").glob(f"*-*-{name}")
         results = json.loads((folder / "results.json").read_text())

@@ -48,6 +48,8 @@ class BackendResult:
         )
 
 
+HEALTH_TIMEOUT_S = 2.0  # shorter than a real request: the caller is waiting
+
 # The request certainly never reached the backend.
 _NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
@@ -97,6 +99,14 @@ class ClinicClient:
                 details=err.get("details", {}),
             )
         return BackendResult.failure(f"Malformed backend response (HTTP {resp.status_code}).", outcome_unknown=True)
+
+    async def is_up(self) -> bool:
+        """Is the clinic system answering at all? (read-only)"""
+        try:
+            async with asyncio.timeout(HEALTH_TIMEOUT_S):
+                return (await self._request("GET", "/health")).ok
+        except TimeoutError:
+            return False
 
     # Read operations
     async def verify_patient(self, full_name: str, dob: date) -> BackendResult:

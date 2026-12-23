@@ -193,6 +193,22 @@ def _slot_view(s: dict) -> dict:
 
 
 OUTAGE_STEP = "backend"
+# Added to every backend failure. Without it the model offered callbacks during
+# an outage in its own words (live run cp10-a).
+NO_STAFF_MESSAGES = (
+    "Messages for staff are saved in the same system, so while it is failing do not offer to pass anything to "
+    "staff or to arrange a callback."
+)
+HANDOFF_NOT_RECORDED = (
+    "The handoff could not be recorded, because the clinic system is not responding. Nothing was passed to staff. "
+    "Tell the caller plainly that you can't take a message or arrange a callback right now, and ask them to call "
+    "the clinic back during business hours."
+)
+# The request was sent but the reply was lost.
+HANDOFF_UNCONFIRMED = (
+    "The clinic system did not confirm the handoff: it may or may not have been saved. Tell the caller plainly that "
+    "you couldn't confirm their message reached the staff, and ask them to call the clinic back during business hours."
+)
 OUTAGE_NOTE = (
     "The clinic system appears to be down (repeated failures). Do not call more tools now. Tell the caller "
     "plainly that the system is having problems, that nothing was changed, and suggest calling back later. "
@@ -413,7 +429,10 @@ class ToolExecutor:
             if result.get("ok"):
                 self.state.reset_failures(OUTAGE_STEP)
             return result
-        if self.state.record_failure(OUTAGE_STEP) < 2 or name == "confirm_operation":
+        repeated = self.state.record_failure(OUTAGE_STEP) >= 2
+        err = {**err, "message": f"{err['message']} {NO_STAFF_MESSAGES}"}
+        result = {**result, "error": err}
+        if not repeated or name == "confirm_operation":
             return result
         u = self.state.unresolved
         note = OUTAGE_NOTE_UNKNOWN if u is not None and u.outcome_unknown else OUTAGE_NOTE
@@ -936,6 +955,9 @@ class ToolExecutor:
             "caller_intent": inp.caller_intent,
             "outstanding_issue": inp.outstanding_issue,
         }
+        # Before offering, asking or recording: the handoff queue is in the same system.
+        if not await self.client.is_up():
+            return error(ErrorCode.BACKEND_FAILURE, HANDOFF_NOT_RECORDED, retryable=False)
         # The model's stated reason grants nothing: only the caller's own
         # request, or their yes to the offer, lets a handoff be recorded.
         if self.state.handoff_requested:
@@ -992,10 +1014,7 @@ class ToolExecutor:
             }
         res = await self.client.record_handoff(session_id=self.state.session_id, reason=reason, summary=summary)
         if not res.ok:
-            return from_backend(
-                res,
-                "The handoff could not be recorded. Apologise and ask the caller to call the clinic back during business hours.",
-            )
+            return from_backend(res, HANDOFF_UNCONFIRMED if res.outcome_unknown else HANDOFF_NOT_RECORDED)
         self.state.mark_transferred()
         return {
             "ok": True,
