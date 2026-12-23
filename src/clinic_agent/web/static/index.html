@@ -3,87 +3,152 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sunrise Family Clinic · AI receptionist demo</title>
+  <title>Sunrise Voice Agent · a voice AI agent for healthcare operations</title>
+  <meta name="description" content="A real-time AI receptionist that manages patient registration, appointment scheduling, and cancellations through natural conversation, with built-in safety controls and failure recovery.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%230E3634'/%3E%3Cpath d='M8 20v-3M13 23v-9M18 27V9M23 23v-9M28 20v-3' stroke='%238FD0C4' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body data-mic="/static/mic.js">
-  <header class="topbar">
+<body data-view="before" data-mic="/static/mic.js">
+  <a class="skip" href="#main">Skip to the demo</a>
+  <header class="top"><div class="wrap">
     <div class="brand">
-      <span class="logo" aria-hidden="true">☀</span>
-      <div>
-        <h1>Sunrise Family Clinic</h1>
-        <p>AI receptionist demo · fictional clinic · synthetic data only</p>
-      </div>
+      <svg aria-hidden="true" width="36" height="36" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#0E3634"/><g stroke="#8FD0C4" stroke-width="2.6" stroke-linecap="round"><path d="M8 20v-3M13 23v-9M18 27V9M23 23v-9M28 20v-3"/></g></svg>
+      <div><b>Sunrise Voice Agent</b><span>by Eesha Bandaru</span></div>
     </div>
-    <span id="modeBadge" class="badge">…</span>
-  </header>
+    <nav aria-label="Main">
+      <a href="/" aria-current="page">Live demo</a>
+      <a href="https://github.com/eeshayadav-01/healthcare-voice-agent">GitHub</a>
+      <a href="https://github.com/eeshayadav-01/healthcare-voice-agent#readme">Docs</a>
+    </nav>
+  </div></header>
 
-  <main class="layout">
-    <section class="call" aria-label="Call">
-      <div class="callhead">
-        <div id="status" class="status idle" role="status" aria-live="polite">
-          <span class="dot"></span><span id="statusText">Not connected</span>
-        </div>
-        <div class="controls">
-          <button id="startBtn" class="primary">Start call</button>
-          <button id="micBtn" disabled title="Space">🎙 Talk</button>
-          <button id="stopBtn" disabled title="Esc">■ Interrupt</button>
-          <button id="endBtn" disabled>End</button>
-        </div>
+  <main id="main" class="wrap">
+    <!-- After a call -->
+    <section id="summary" class="summary" data-in="after" aria-labelledby="sumTitle">
+      <div>
+        <h1 id="sumTitle" tabindex="-1">Call ended</h1>
+        <p id="sumLine" class="lead" role="status"></p>
       </div>
-      <div class="toggles">
-        <label><input type="checkbox" id="handsFree" checked> Hands-free (listen again after each reply)</label>
-        <label><input type="checkbox" id="speakReplies" checked> Speak replies</label>
+      <section class="card">
+        <h2>What the agent did</h2>
+        <ul id="sumActions" class="actions"></ul>
+        <p class="note">Taken from the server's own record of the call, not from what the agent said.</p>
+      </section>
+      <dl id="sumFacts" class="facts"></dl>
+      <p id="sumCost" class="note" hidden></p>
+      <div class="row">
+        <button id="againBtn" class="btn solid">Start another call</button>
+        <button id="copyBtn" class="btn">Copy transcript</button>
       </div>
-      <p id="voiceWarn" class="warn" hidden></p>
-
-      <ol id="transcript" class="transcript" aria-live="polite"></ol>
-
-      <form id="textForm" class="textform">
-        <input id="textInput" type="text" placeholder="Type instead of speaking…" autocomplete="off" disabled maxlength="2000">
-        <button type="submit" id="sendBtn" disabled>Send</button>
-      </form>
     </section>
 
-    <aside class="side" aria-label="Agent internals">
-      <section class="card">
-        <h2>Session state</h2>
-        <dl class="kv">
-          <dt>Verified caller</dt><dd id="kvVerified">–</dd>
-          <dt>Pending change</dt><dd id="kvPending">–</dd>
-          <dt>Last turn</dt><dd id="kvLatency">–</dd>
-          <dt title="From the end of your last word to the first sound of the reply">Voice delay</dt><dd id="kvVoice">–</dd>
+    <div class="stage">
+      <section class="intro" data-in="before">
+        <h1>A voice AI agent for healthcare operations.</h1>
+        <p class="lead">A real-time AI receptionist that manages patient registration, appointment scheduling, and cancellations through natural conversation, with built-in safety controls and failure recovery.</p>
+        <dl class="built">
+          <dt>Built by</dt><dd class="who">Eesha Bandaru</dd>
+          <dt>Built with</dt><dd>Claude Opus 5.5, Deepgram Flux and Aura-2, Python, FastAPI, WebSockets, SQLite</dd>
         </dl>
-        <h3>Tool calls (last turn)</h3>
-        <ul id="toolList" class="tools"><li class="muted">none yet</li></ul>
       </section>
 
-      <section class="card">
-        <h2>Demo controls</h2>
-        <label class="switch"><input type="checkbox" id="outage" disabled> Simulate clinic-system outage</label>
-        <button id="resetBtn" class="ghost">Reset demo data</button>
+      <section class="call" aria-label="Call">
+        <h1 class="sr" data-in="during">Call in progress</h1>
+        <div class="panel" data-in="before during">
+          <div class="panelhead">
+            <div><b>Sunrise Family Clinic</b><span id="modeLine">AI receptionist, synthetic data</span></div>
+            <span id="clock" class="mono">0:00</span>
+          </div>
+          <div id="wave" class="wave" aria-hidden="true"></div>
+          <div class="state">
+            <div id="stateText" role="status">Ready to take your call</div>
+            <div id="stateHint">Your browser will ask for the microphone</div>
+          </div>
+          <div class="row" data-in="before">
+            <button id="startBtn" class="pill bright big">Start call</button>
+            <button id="typeBtn" class="pill">Type instead</button>
+          </div>
+          <div class="row controls" data-in="during">
+            <button id="micBtn" class="pill" title="Space">Mute</button>
+            <button id="stopBtn" class="pill bright" title="Esc" disabled>Interrupt</button>
+            <button id="endBtn" class="pill end">End call</button>
+          </div>
+        </div>
+        <p id="warn" class="warn" role="alert" hidden></p>
+
+        <ol id="phases" class="phases" data-in="during" aria-hidden="true">
+          <li data-phase="listening">Listening</li><li data-phase="thinking">Processing</li><li data-phase="speaking">Speaking</li><li data-phase="interrupted">Interrupted</li>
+        </ol>
+        <h2 id="transcriptTitle" data-in="after">Transcript</h2>
+        <div id="transcript" class="transcript" data-in="during after" role="log" aria-label="Transcript" tabindex="0"></div>
+
+        <form id="textForm" class="textform" data-in="during">
+          <label for="textInput" class="sr">Type your reply</label>
+          <input id="textInput" type="text" placeholder="Type instead of speaking" autocomplete="off" maxlength="2000">
+          <button id="sendBtn" class="btn">Send</button>
+        </form>
       </section>
 
-      <section class="card">
-        <h2>Try saying</h2>
-        <ul id="scenarios" class="scenarios"></ul>
-      </section>
+      <aside class="side" data-in="during">
+        <button id="inspectorBtn" class="btn" aria-expanded="false" aria-controls="inspector">Open engineering inspector</button>
+        <div id="inspector" class="card" hidden>
+          <h2>Engineering inspector</h2>
+          <dl class="kv">
+            <dt>Caller</dt><dd id="kvCaller">Not verified</dd>
+            <dt>Pending change</dt><dd id="kvPending">None</dd>
+            <dt>Read-back heard in full</dt><dd id="kvHeard">–</dd>
+            <dt>Safety</dt><dd id="kvSafety">No escalation</dd>
+            <dt>Clinic system</dt><dd id="kvClinic">Up</dd>
+            <dt>Estimated cost so far</dt><dd id="kvCost">–</dd>
+          </dl>
+          <h3>Where the last turn's time went</h3>
+          <p id="timeLine" class="note">Nothing measured yet.</p>
+          <div id="timeBar" class="timebar" hidden></div>
+          <h3>Tools used in the last turn</h3>
+          <ul id="toolList" class="tools"><li>None yet</li></ul>
+          <label id="outageRow" class="check"><input type="checkbox" id="outage"> Simulate a clinic system outage</label>
+        </div>
+        <details class="card people">
+          <summary>Made-up callers you can be</summary>
+          <table>
+            <thead><tr><th scope="col">Name</th><th scope="col">Date of birth</th></tr></thead>
+            <tbody>
+              <tr><td>Emily Johnson</td><td>January 9, 2001</td></tr>
+              <tr><td>James Wilson</td><td>November 2, 1972</td></tr>
+              <tr><td>Maria Garcia</td><td>March 14, 1985</td></tr>
+              <tr><td>Maria Garcia</td><td>July 22, 1990</td></tr>
+              <tr><td>Katherine Lee</td><td>August 5, 1979</td></tr>
+              <tr><td>Robert Brown</td><td>December 24, 1955</td></tr>
+            </tbody>
+          </table>
+          <p class="note">Doctors: Priya Patel, Rajiv Patil and James Okafor.</p>
+        </details>
+      </aside>
+    </div>
 
-      <section class="card">
-        <h2>Synthetic patients</h2>
-        <table class="ids">
-          <tr><td>Maria Garcia</td><td>1985-03-14</td></tr>
-          <tr><td>Maria Garcia</td><td>1990-07-22</td></tr>
-          <tr><td>James Wilson</td><td>1972-11-02</td></tr>
-          <tr><td>Katherine Lee</td><td>1979-08-05</td></tr>
-          <tr><td>Catherine Li</td><td>1983-02-11</td></tr>
-          <tr><td>Robert Brown</td><td>1955-12-24</td></tr>
-        </table>
-        <p class="muted small">Doctors: Priya Patel, Rajiv Patil, James Okafor.</p>
-      </section>
-    </aside>
+    <!-- Every number here is checked against committed files by tests/test_page.py. -->
+    <section class="metrics" data-in="before" aria-label="Measured results">
+      <div><b data-metric="passed">19 of 19</b><strong>text evaluation calls passed</strong><span>Live model, scripted callers, Dec 22. One check was made stricter afterwards; that call was fixed and passed its rerun. <a href="https://github.com/eeshayadav-01/healthcare-voice-agent/blob/main/evals/README.md#results">Results</a></span></div>
+      <div><b data-metric="text">1.1 s</b><strong>median reply, text evaluation</strong><span>86 turns, Dec 22, no speech involved</span></div>
+      <div><b data-metric="voice">3.7 s</b><strong>median reply, by voice</strong><span>16 turns in 3 calls, one speaker. <a href="https://github.com/eeshayadav-01/healthcare-voice-agent/blob/main/evals/README.md#voice-delay-separate-from-the-text-evaluation">How it was measured</a></span></div>
+      <div><b data-metric="cost">$0.025</b><strong>Claude cost per text evaluation call</strong><span>Average, speech not included</span></div>
+      <div><b data-metric="tests">835</b><strong>offline tests</strong><span>No network or API key needed</span></div>
+    </section>
+
+    <section class="try" data-in="before">
+      <h2>Try one of these</h2>
+      <p class="lead">Each one starts a typed call with that line. To speak instead, press Start call and say it. Use the made-up callers only: in a voice call, audio goes to Deepgram to be transcribed.</p>
+      <ul id="lines" class="lines"></ul>
+      <button id="resetBtn" class="btn" hidden>Reset demo data</button>
+    </section>
   </main>
+
+  <footer><div class="wrap">
+    <span>An engineering demonstration with synthetic data. Sunrise Family Clinic is fictional. Not HIPAA compliant, not clinically validated, not for real patients.</span>
+    <span>Designed and built by <b>Eesha Bandaru</b> · <a href="https://github.com/eeshayadav-01">GitHub</a> · <a href="https://www.linkedin.com/in/eeshabandaru">LinkedIn</a></span>
+  </div></footer>
   <script src="/static/voice.js"></script>
+  <script src="/static/report.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

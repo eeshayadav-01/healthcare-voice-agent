@@ -75,6 +75,7 @@ async def test_a_booking_is_traced_from_start_to_finish(web, script, service, co
     [action] = s["completed_actions"]
     assert action["kind"] == "book" and set(action["booked"]) == {"provider", "when", "visit_type"}
     assert s["turns"] == {"voice": 4, "text": 0, "total": 4} and s["reply_latency"]["turns"] == 4
+    assert s["tool_calls"] == {"total": 4, "not_ok": 0} and s["verified_as"] == "Maria"
     assert s["usage"]["llm_calls"] == 6 and s["ended_by"] is None and s["turn_in_progress"] is False
 
 
@@ -527,6 +528,7 @@ async def test_a_failed_identity_check_is_not_shown_as_completed(web, script):
                     ("verify_patient", {"full_name": "Maria Garcia", "date_of_birth": "1985-01-01"}), "No match.")
     seen = names(await get(web, sid, "trace"))
     assert "operation_failed" in seen and "operation_completed" not in seen
+    assert (await get(web, sid, "summary"))["tool_calls"] == {"total": 2, "not_ok": 1}
 
 
 async def test_a_crashed_turn_is_shown(voice_web, monkeypatch):

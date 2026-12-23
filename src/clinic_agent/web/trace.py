@@ -214,6 +214,7 @@ class Trace:
         self.voice_ms: dict[int, int] = {}  # by turn, so a repeated report counts once
         self.tokens = dict.fromkeys(pricing.TOKEN_FIELDS.values(), 0)
         self.llm_calls = self.llm_failures = self.unreported_calls = self.unpriced_calls = self.declined_attempts = 0
+        self.tool_calls = self.tools_not_ok = 0
         self.claude_usd = 0.0
         self.audio_seconds = 0.0
         self.speech_characters = 0
@@ -299,6 +300,9 @@ class Trace:
             else:
                 self.claude_usd += cost
                 shown["estimated_usd"] = round(cost, 6)
+        elif event == "tool_call":
+            self.tool_calls += 1
+            self.tools_not_ok += not fields.get("ok")
         elif event == "llm_failure":
             self.llm_failures += 1
             self.unreported_calls += fields.get("error_type") not in _ANSWERED_FAILURES
@@ -386,6 +390,7 @@ class Trace:
             "emergency": self.emergency,
             "reply_latency": _spread(self.reply_ms),  # text in to text out, in the engine
             "voice_delay": _spread(list(self.voice_ms.values())),  # end of speech to first sound, measured by the page
+            "tool_calls": {"total": self.tool_calls, "not_ok": self.tools_not_ok},  # refused by the rules, or failed
             "usage": {
                 "llm_calls": self.llm_calls, "llm_failures": self.llm_failures, **self.tokens,
                 "audio_seconds": round(self.audio_seconds + hearing_seconds, 1), "speech_characters": self.speech_characters,

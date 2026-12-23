@@ -44,7 +44,7 @@ const Voice = {
   // Plays one reply while it downloads. `done` resolves to "done" only once the
   // last sound has been played, "interrupted" after stop(), or "failed" if the
   // audio didn't all arrive. `marks` gets the times of the first and last sound.
-  speak(ctx, fetchAudio, marks = {}) {
+  speak(ctx, fetchAudio, marks = {}, output = ctx.destination) {
     const abort = new AbortController();
     const playing = new Set();
     let next = 0; // when the next chunk starts, on the context's clock
@@ -69,7 +69,7 @@ const Voice = {
       for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
       const source = ctx.createBufferSource();
       source.buffer = buffer;
-      source.connect(ctx.destination);
+      source.connect(output);
       source.onended = () => {
         playing.delete(source);
         finishIfPlayed();
@@ -103,6 +103,14 @@ const Voice = {
     return { done, signal: abort.signal, stop: () => end("interrupted") };
   },
 
+  // How loud a block of samples (-1 to 1) is, from 0 to 1, for the waveform.
+  // Ordinary speech is quiet on a linear scale, so it is raised.
+  level(samples) {
+    let sum = 0;
+    for (const v of samples) sum += v * v;
+    return samples.length ? Math.min(1, Math.sqrt(sum / samples.length) * 5) : 0;
+  },
+
   // What to tell the server about a read-back. Anything but "done" cancels it.
   deliveryReport: (outcome) => (outcome === "done" ? "delivered" : "interrupted"),
 
@@ -122,13 +130,6 @@ const Voice = {
       if (ms >= 0) out[name] = ms; // a missing mark gives NaN, which fails this
     }
     return out;
-  },
-
-  describeTimings(t) {
-    if (t.response_gap_ms === undefined) return "–";
-    const part = (label, ms) => `${label} ${ms === undefined ? "?" : ms}`;
-    const parts = [part("hearing", t.endpointing_ms), part("reply", t.request_ms), part("voice", t.speech_start_ms)];
-    return `${t.response_gap_ms} ms (${parts.join(" · ")})`;
   },
 };
 
