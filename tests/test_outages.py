@@ -230,6 +230,18 @@ async def test_handoff_summary_names_the_unresolved_operation(app, faq, clock, s
                                                "slot_id": slot, "appointment_id": None}
 
 
+async def test_a_requested_callback_that_cannot_be_saved_is_not_reported_as_saved(app, faq, clock, conn):
+    # The live outage scenario ends one turn before this point.
+    ex = make_executor(app, faq, clock, FaultyTransport(asgi(app), "/handoffs", "before", times=10))
+    ex.state.begin_turn(affirmed=False)
+    ex.state.note_handoff_request()
+    result = await ex.execute("transfer_to_staff", {"reason": "caller_requested", "caller_intent": "book",
+                                                    "outstanding_issue": "clinic system down"})
+    assert code(result) == "BACKEND_FAILURE" and "could not be recorded" in str(result)
+    assert not ex.state.transferred
+    assert conn.execute("SELECT COUNT(*) FROM handoffs").fetchone()[0] == 0
+
+
 async def test_operation_lookup_is_scoped_to_the_patient(http, service):
     slot = free_slot_ids(service)[0]
     service.book(patient_id=1, slot_id=slot, visit_type="follow_up", idempotency_key="op_lookup_1")

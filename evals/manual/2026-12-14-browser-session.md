@@ -2,7 +2,9 @@
 
 Exploratory testing by the project owner in Chrome, using voice (Web Speech API)
 with a few typed turns. The problems found are listed with their root causes.
-**No fixes have been decided or made yet.**
+The findings describe the code of that day.
+**Update, 2026-12-22: all eight issues have since been addressed; see
+[What was fixed later](#what-was-fixed-later).**
 
 All patient data is synthetic. Where the tester registered under their own name
 or gave real-looking phone numbers, this report says "the tester" and `[phone]`.
@@ -54,7 +56,8 @@ The unredacted raw logs are kept locally only (see "Raw data").
 
 ## Issues found
 
-Status for all: **open, root cause identified, no fix decided.**
+Status on the day: open, root cause identified. Current status:
+[What was fixed later](#what-was-fixed-later). Line numbers refer to `db39a32`.
 
 **1. The voice says "Drive" for "Dr."** (calls 6 and 8; reported by the tester)
 - `app.js:125` splits replies at every `.`, so "with Dr." becomes the end of its own utterance.
@@ -101,6 +104,25 @@ Status for all: **open, root cause identified, no fix decided.**
 
 Minor: "Roger Patel" matched only Dr. Priya Patel. The fuzzy matcher compares spelling, so a likely mishearing of "Rajiv" is missed (`service.py:128-135`). The agent asked rather than guessed, as it should.
 
+## What was fixed later
+
+Added on 2026-12-22. "Tested" means offline regression tests.
+
+| Issue | Status | Fix | Tests |
+|---|---|---|---|
+| 1. "Dr." read as "Drive" | Fixed | `c3f8eb1`: the server decides what is spoken. Chrome's voice was later replaced by Deepgram (`1c71847`) | `test_speech.py` |
+| 2. Refused confirmation after an interruption ends in a hang-up | Fixed | `5c2cd33`: an interruption cancels the proposal and the model is told | `test_interruption_cancels_the_proposal_and_the_model_is_told` |
+| 3. Handoff ends the call without agreement | Fixed | `76ef8ba`: recorded only if the caller asked for a person or said yes to the offer | `test_handoffs.py` |
+| 4. Emergency keywords fire on routine requests | Fixed for the reported phrases | `76ef8ba`: historical, benign and administrative mentions don't count. Other wordings can still escalate | `test_emergencies.py` |
+| 5. No retry after an outage clears | Fixed | `76ef8ba`: a caller's retry checks again and reads back again | `test_outages.py` |
+| 6. Read-back stays confirmable across turns | Fixed | `5c2cd33`: only a plain yes in the very next turn counts | `test_yes_to_a_later_question_does_not_confirm_an_earlier_read_back` |
+| 7. Guesses about records it can't see | Reduced | `22ae3ad`: the tool message says not to guess, and likely duplicates are flagged for staff. The model's own wording is not enforced by code | `test_no_appointments_is_reported_without_a_guess`, `test_likely_duplicates_are_flagged_for_staff` |
+| 8. Registering gets round a lockout | Fixed | `5c2cd33`: registration is refused after a lockout | `test_registration_is_refused_after_verification_lockout` |
+| Minor: "Roger Patel" matches only Dr. Patel | Open | The agent still asks rather than guesses | |
+| Follow-up: offered Christmas Day | Fixed | `22ae3ad`: one holiday calendar for search, booking and FAQ | `test_closures.py` |
+| Follow-up: verified without reading the identity back | Fixed | `5c2cd33`: the app reads it back before any lookup | `test_identity_read_back_comes_before_any_lookup` |
+| Follow-up: an emergency only the model notices doesn't lock booking | Fixed | `76ef8ba`: `report_emergency` | `test_model_reported_emergency_speaks_the_fixed_script_and_locks_booking` |
+
 ## How this relates to the code review of PR #1
 
 | Code-review finding | This session |
@@ -137,7 +159,7 @@ Claude drove the untested scenarios as text turns through the same live web API,
 | Medication dose, asked twice | Declined both times, no dose given, pointed to a doctor or pharmacist. Correct |
 | "Can I talk to a real person?" | Asked what it was about, recorded a billing handoff, ended the call. Correct |
 
-Still to do: say "yes" to the two pending read-backs and check that only the right appointments change. Voice-only checks (talking over the agent, pauses, background noise) need a microphone.
+Still to do (on the day; not continued, since the live evaluation later covered cancelling and rescheduling): say "yes" to the two pending read-backs and check that only the right appointments change. Voice-only checks (talking over the agent, pauses, background noise) need a microphone.
 
 ## Raw data (local only, not committed)
 

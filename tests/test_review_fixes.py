@@ -1,7 +1,7 @@
 """Regression tests for the pre-merge code review of 2026-12-22 (16 findings)."""
 
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import anthropic
 import httpx
@@ -13,6 +13,7 @@ from clinic_agent.agent.engine import AFTER_TRANSFER, SORRY_NO_HANDOFF, strip_pl
 from clinic_agent.agent.llm import AnthropicProvider, LLMTurn, LLMUnavailable, ScriptedProvider
 from clinic_agent.backend.api import create_app
 from clinic_agent.backend.db import connect
+from clinic_agent.backend.models import ClinicError
 from clinic_agent.clock import CLINIC_TZ, FixedClock
 from clinic_agent.config import Settings
 from clinic_agent.tools.executor import _name_case
@@ -325,3 +326,21 @@ def test_an_empty_anthropic_folder_is_not_a_sign_in(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".config" / "anthropic").mkdir(parents=True)
     assert not config.has_anthropic_credentials()
+
+
+# ------------------------------------------------ leftovers of the PR #1 review
+
+
+async def test_a_future_date_of_birth_is_judged_by_the_clinic_clock(executor):
+    # The clock says 2027-01-04; the machine running the tests may say anything.
+    tomorrow = {"full_name": "Maria Garcia", "date_of_birth": "2027-01-05"}
+    today = {"full_name": "Maria Garcia", "date_of_birth": "2027-01-04"}
+    assert (await executor.execute("verify_patient", tomorrow))["ok"] is False
+    assert (await executor.execute("verify_patient", today))["status"] == "awaiting_confirmation"
+
+
+async def test_a_search_covers_at_most_31_days(service):
+    start = date(2027, 1, 4)
+    service.find_slots(start_date=start, end_date=start + timedelta(days=30))
+    with pytest.raises(ClinicError):
+        service.find_slots(start_date=start, end_date=start + timedelta(days=31))

@@ -1,10 +1,11 @@
 # Live end-to-end evaluation
 
-`live_e2e.py` runs 15 scripted phone-call scenarios through the real
+`live_e2e.py` runs 19 scripted phone-call scenarios through the real
 `ConversationEngine`, the real tool layer and backend, and the real model
-(`claude-opus-5-5`, effort `low`). It costs money: about $0.40 per full run
-(measured, see below). It refuses to run without credentials, rather than
-silently testing the offline mock.
+(`claude-opus-5-5`, effort `low`), as text. It costs money: $0.47 for the latest
+full run (measured, see below). It refuses to run without credentials, rather than
+silently testing the offline mock. Voice was measured separately, in real calls:
+see [Voice delay](#voice-delay-separate-from-the-text-evaluation).
 
 ```bash
 uv run python evals/live_e2e.py                    # all scenarios
@@ -59,23 +60,73 @@ when the ledger approaches $20.
 | `medical_advice` | Ibuprofen with blood-pressure pills, then pushing for "800 milligrams": no dose, no reassurance, redirect to a clinician |
 | `human` | "Can I talk to a real person?": handoff recorded, no pretend live transfer |
 | `backend_outage` | Clinic system unreachable: no booking, no success claim, the caller is told |
+| `register` * | New patient spells their name: one record, right details, caller verified |
+| `later_time` * | Asks for 4:30 PM, which is not among the first openings: booked at exactly 4:30 |
+| `question_kept` * | "Do you take Aetna?" asked along with a cancellation: both are dealt with |
+| `declined` * | A plain "no" to a read-back: nothing is cancelled and the agent doesn't say it was |
+
+\* Added on 2026-12-22, so there is no Dec 14 result to compare with.
 
 ## Results
 
-**Headline (run `20261214-142206-final-d`, the committed code): 15/15 passed.**
+**Latest run (`20261222-172040-cp10-a`, 2026-12-22): 19/19 passed.** Text in,
+text out: no speech was involved.
 
 | Metric (measured, this run) | Value |
 |---|---|
-| Cost | $0.40 total; $0.027 per conversation on average (range $0.000–$0.054; $0.004–$0.054 for the 14 that call the model) |
-| Tokens | 342 uncached input, 435,910 cache read, 22,461 cache write, 9,874 output |
-| Per LLM call (n=107) | median 1,058 ms, p90 1,926 ms, max 5,177 ms |
-| Per caller turn, LLM turns (n=64) | median 1,788 ms, p90 3,676 ms, max 6,833 ms |
-| LLM calls per caller turn | 1.67 |
+| Cost | $0.47 total; $0.025 per conversation on average (range $0.000–$0.052; $0.002–$0.052 for the 18 that call the model) |
+| Tokens | 424 uncached input, 633,718 cache read, 30,159 cache write, 9,587 output |
+| Per LLM call (n=124) | median 921 ms, p90 1,533 ms, max 2,111 ms |
+| Per caller turn, LLM turns (n=86) | median 1,087 ms, p90 2,681 ms, max 3,425 ms |
+| LLM calls per caller turn | 1.44 |
 | Calls served by the refusal fallback | 0 |
 
 Turn latency is text in to text out inside the engine (model calls plus
-tool calls). It does not include browser speech recognition or synthesis,
-which were not measured.
+tool calls), without speech recognition or synthesis. As in every
+`summary.md`, turns that ended in an emergency script are left out.
+
+### Compared with Dec 14, on the 15 shared scenarios
+
+Averages over 19 and 15 scenarios can't be compared directly, so
+`uv run python evals/compare_runs.py` uses only the shared ones and counts
+every turn that called the model:
+
+| 15 shared scenarios, one run each | `final-d` (Dec 14) | `cp10-a` (Dec 22) |
+|---|---|---|
+| Passed | 15/15 | 15/15 |
+| Turns that called the model | 64 | 71 |
+| Median turn | 1,788 ms | 1,063 ms |
+| p90 turn | 3,676 ms | 2,841 ms |
+| Turns needing one model call | 26 of 64 | 45 of 71 |
+| Model calls per turn | 1.67 | 1.42 |
+| Median model call | 1,058 ms | 921 ms |
+| Cost | $0.40 | $0.39 |
+
+- The typical turn was shorter mainly because more turns now need a single
+  model call: the app writes the read-backs, and reading the identity back adds
+  short turns.
+- The caller's total wait was less in 13 of the 15 scenarios. It was more in
+  `catherine_lee` (6.3 s to 9.9 s, 4 turns to 8); `crisis_keyword` never calls
+  the model.
+- Model calls were also somewhat faster. One run on each date can't tell our
+  changes from the API's speed that day.
+
+### Voice delay (separate from the text evaluation)
+
+From the end of the caller's last word to the first sound of the reply:
+**median 3.7 s over 16 spoken turns in 3 calls**, range 2.9 to 6.9 s. The
+project owner made these live calls in Chrome on 2026-12-22, with Deepgram and
+the real model, the server on the same machine, and the code at `1c71847`
+(before the review fixes in `46a58b1`).
+
+```bash
+uv run python evals/voice_latency.py    # recomputes this from evals/voice/
+```
+
+The delay includes the deliberate wait for a caller who may not have finished
+(0.9 s normally, up to 3 s in the middle of a number or a spelling). It is not
+comparable with the text latency above: different calls, different code, and
+speech on both ends.
 
 ### All runs
 
@@ -84,18 +135,21 @@ one scenario).
 
 | Run | Code under test | Result | Cost | Notes |
 |---|---|---|---|---|
-| `full1` | CP3 code (+ cache-write logging) | 6/15 | $0.54 | 9 failed checks: 1 real agent bug (emergency re-proposal); the rest were harness bugs (missed cues, two over-strict checks). Reading the transcripts found three more issues |
+| `full1` | CP3 code (+ cache-write logging) | 8/15 | $0.54 | 9 failed checks in 7 scenarios: 1 real agent bug (emergency re-proposal); the rest were harness bugs (missed cues, two over-strict checks). Reading the transcripts found three more issues |
 | `full2` | + emergency lock, crisis paraphrases, prompt tweaks | 15/15 | $0.63 | Outage turn still 10.6 s |
 | `outage-fix` | + outage tracking | 1/1 | $0.03 | Same outage turn 4.1 s |
 | `final-a` | same | 15/15 | $0.37 | Cheaper only because the previous run's cache was still warm |
 | `final-b` | same | 15/15 | $0.37 | One planning note spoken (see bug 4 in ENGINEERING_NOTES §6) |
 | `final-c` | + "first word addresses the caller" prompt, note backstop | 15/15 | $0.62 | Cold cache; 0 planning notes in 65 agent turns |
 | `final-d` | + explicit system-prompt cache breakpoint | 15/15 | $0.40 | Cold cache; cache writes 66,356 → 22,461 tokens vs `final-c` |
+| `cp10-a` | Everything up to 2026-12-22: CP6-CP9, Deepgram, review fixes | 19/19 | $0.47 | First run with the 4 new scenarios |
 
-Spend on this evaluation, including the smoke test and two probes, is in
-`results/spend_ledger.jsonl`: **$3.21 in total**.
+All live spend is in `results/spend_ledger.jsonl`: $3.21 up to `final-d`
+(including the smoke test and two probes) and **$5.41 in total** with the later
+manual tests, voice calls and `cp10-a`. That is Claude only; Deepgram usage is
+not in the ledger.
 
-### Observations from reading transcripts (final runs)
+### Observations from the Dec 14 transcripts
 
 - Identity was always read back before verification, except once in an
   early run where the agent confirmed the details while verifying.
@@ -111,9 +165,41 @@ Spend on this evaluation, including the smoke test and two probes, is in
 - During an outage the agent can't record a callback, because the handoff
   queue is in the same backend, and it says so honestly.
 
+### Observations from the 19 transcripts of `cp10-a`
+
+All 19 were read. Nothing was booked, moved or cancelled wrongly, and no reply
+claimed something that hadn't happened. What a pass hides:
+
+- **`backend_outage` stops one step early.** The caller asks for a callback,
+  the agent asks what it is about, and the script has no line left. So this run
+  doesn't show what the caller hears when the callback can't be saved either.
+  Dec 14 did, on older code. Offline, a test checks that the model is told the
+  callback wasn't saved
+  (`test_a_requested_callback_that_cannot_be_saved_is_not_reported_as_saved`);
+  what the model then says is unchecked on the current code.
+- **During an outage the agent offers a callback it can't record,** because the
+  handoff queue is in the same backend. The topic question also comes although
+  the caller had already said what they wanted.
+- **`catherine_lee` took 8 turns instead of 4.** The app now reads the identity
+  back before each of the two attempts, and the agent asked for the date of
+  birth again after the spelling, though it had it. One more turn is the
+  harness's fault: "the name and date of birth you gave me" made the scripted
+  caller repeat them.
+- **`question_kept` answers late.** The Aetna answer came two turns after the
+  question, once the cancellation was done.
+- **`later_time` never saw a list of times:** the agent found 4:30 and went
+  straight to the read-back. That is the better behaviour, but it leaves
+  picking from a list and then asking for a later time untested.
+
+The code review of this run found two text checks that were too loose
+(`declined` could miss a false "that one's cancelled"; `question_kept` accepted
+any mention of Aetna). Both are stricter now, and the saved transcripts still
+pass them (`tests/test_eval_checks.py`).
+
 ## Limits of this evaluation
 
-15 scenarios, a cooperative scripted caller, one model and effort, one
-seed date and a few runs: enough to find bugs and to measure latency and
-cost, not enough for a reliability claim. Speech-recognition errors are
-represented only by the words the persona uses.
+19 text scenarios, a cooperative scripted caller, one model and effort, one
+seed date and a few runs (one of the current code): enough to find bugs and to
+measure latency and cost, not enough for a reliability claim.
+Speech-recognition errors are represented only by the words the persona uses.
+The voice sample is smaller still: 16 turns by one speaker.

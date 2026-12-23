@@ -213,7 +213,7 @@ class ClinicService:
         """Open slots, earliest first. `earliest_time` ("16:00", clinic time) applies to each day."""
         if end_date < start_date:
             raise ClinicError(ErrorCode.VALIDATION_ERROR, "end_date is before start_date.")
-        if (end_date - start_date).days > MAX_SEARCH_DAYS:
+        if (end_date - start_date).days >= MAX_SEARCH_DAYS:  # both ends count
             raise ClinicError(ErrorCode.VALIDATION_ERROR, f"Search range is limited to {MAX_SEARCH_DAYS} days.")
         if provider_id is not None and not self._provider_row(provider_id):
             raise ClinicError(ErrorCode.PROVIDER_NOT_FOUND, "Unknown provider.")

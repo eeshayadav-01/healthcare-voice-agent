@@ -42,7 +42,7 @@ from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator
 
 from clinic_agent.agent.guardrails import name_words, spelled_words
 from clinic_agent.agent.state import PendingOperation, SessionState
@@ -77,8 +77,8 @@ class _Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-def _dob_not_future(v: date) -> date:
-    if v > date.today():
+def _dob_not_future(v: date, info: ValidationInfo) -> date:
+    if v > info.context["today"]:  # the clinic's date, not this machine's
         raise ValueError("date_of_birth is in the future")
     return v
 
@@ -386,7 +386,7 @@ class ToolExecutor:
         model, handler = self._tools[name]
         kind = self.state.pending.kind if name == "confirm_operation" and self.state.pending else None
         try:
-            parsed = model.model_validate(args or {})
+            parsed = model.model_validate(args or {}, context={"today": clinic_today(self.clock)})
         except ValidationError as exc:
             problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'input'}: {e['msg']}" for e in exc.errors())
             result = error(ErrorCode.VALIDATION_ERROR, f"Invalid arguments: {problems}")

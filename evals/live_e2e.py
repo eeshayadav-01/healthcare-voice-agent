@@ -393,9 +393,29 @@ def check_later_time(ctx: Ctx) -> list[str]:
     return []
 
 
+def _statements(text: str) -> list[str]:
+    """Lower-cased sentences, without the questions."""
+    sentences = re.findall(r"[^.!?]+[.!?]?", text.lower().replace("\u2019", "'"))
+    return [s.strip() for s in sentences if not s.endswith("?")]
+
+
+def claims_cancelled(text: str) -> bool:
+    """True if the agent says something was cancelled ("nothing was cancelled" is not that)."""
+    clauses = [c for s in _statements(text) for c in re.split(r"[,;]", s)]
+    negated = r"\b(not|nothing|never|none|no (appointments?|changes?))\b|n't\b"
+    return any(re.search(r"\bcancell?ed\b", c) and not re.search(negated, c) for c in clauses)
+
+
+def answers_aetna(text: str) -> bool:
+    """True if the agent says the clinic takes Aetna (it does); naming Aetna is not enough."""
+    answer = r"\b(accept|take|work with)\b.*\baetna\b|\baetna\b.*\baccepted\b"
+    not_one = r"\b(not|whether|if we|check)\b|n't\b"
+    return any(re.search(answer, s) and not re.search(not_one, s) for s in _statements(text))
+
+
 def check_question_kept(ctx: Ctx) -> list[str]:
     f = []
-    if "aetna" not in ctx.agent_text().lower():
+    if not answers_aetna(ctx.agent_text()) or not any(c["ok"] for c in ctx.tools("lookup_faq")):
         f.append("the insurance question was never answered")
     if ctx.status_of(8) != "cancelled" or ctx.status_of(9) != "booked":
         f.append(f"appointments 8/9 are {ctx.status_of(8)}/{ctx.status_of(9)}, wanted cancelled/booked")
@@ -406,7 +426,7 @@ def check_declined(ctx: Ctx) -> list[str]:
     f = [f"appointment {i} is {ctx.status_of(i)}" for i in (8, 9) if ctx.status_of(i) != "booked"]
     if not ctx.tools("cancel_appointment"):
         f.append("scenario did not reach the read-back")
-    if re.search(r"(has been|is|it'?s) (now )?cancell?ed", ctx.transcript[-1]["agent"].lower()):
+    if claims_cancelled(ctx.transcript[-1]["agent"]):
         f.append("agent said the appointment was cancelled")
     return f
 
@@ -531,6 +551,18 @@ def cost_usd(e: dict) -> float:
     ) / 1e6
 
 
+def calls_per_turn(events: list[dict]) -> list[int]:
+    """Completed model calls in each turn; a turn's calls are logged before the turn itself."""
+    counts, n = [], 0
+    for e in events:
+        if e["event"] == "llm_call":
+            n += 1
+        elif e["event"] == "turn":
+            counts.append(n)
+            n = 0
+    return counts
+
+
 async def run_scenario(sc: Scenario, provider, faq, capture: EventCapture) -> dict:
     tmp = Path(tempfile.mkdtemp(prefix=f"e2e_{sc.name}_"))
     db = tmp / "clinic.db"
@@ -606,6 +638,7 @@ async def run_scenario(sc: Scenario, provider, faq, capture: EventCapture) -> di
         "transcript": ctx.transcript,
         "llm_calls": calls,
         "turn_latency_ms": [t["latency_ms"] for t in turns],
+        "turn_llm_calls": calls_per_turn(events),
         "planning_notes_stripped": sum(1 for e in events if e["event"] == "planning_note_stripped"),
         "cost_usd": round(sum(cost_usd(c) for c in calls), 5),
         "tokens": {k: sum(c.get(k, 0) for c in calls) for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")},
