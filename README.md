@@ -19,7 +19,7 @@ immediate 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 709, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 751, no API key and no network (`uv run pytest`) |
 | Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Live voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
@@ -161,7 +161,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 709 deterministic tests, no API calls
+uv run pytest                          # 751 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; logs spend)
 ```
 
@@ -186,7 +186,7 @@ Latest live text run, 2026-12-22 (measured; details and every transcript in
 
 | | |
 |---|---|
-| Scenarios passed | 19/19 |
+| Scenarios passed | 19/19 by that day's checks; 18/19 by today's stricter outage check (since fixed, passed one rerun) |
 | Cost | $0.47 per run, $0.025 per conversation on average |
 | Latency per caller turn (engine, text in to text out) | median 1.1 s, p90 2.7 s |
 | Latency per model call | median 0.9 s, p90 1.5 s |

@@ -69,8 +69,10 @@ when the ledger approaches $20.
 
 ## Results
 
-**Latest run (`20261222-172040-cp10-a`, 2026-12-22): 19/19 passed.** Text in,
-text out: no speech was involved.
+**Latest run (`20261222-172040-cp10-a`, 2026-12-22): 19/19 passed the checks of
+that day; 18/19 by today's.** `backend_outage` now fails, because the agent offered
+a callback it couldn't save. That was fixed the same day, and the scenario passed
+its one rerun (`outage-callback`). Text in, text out: no speech was involved.
 
 | Metric (measured, this run) | Value |
 |---|---|
@@ -78,12 +80,14 @@ text out: no speech was involved.
 | Tokens | 424 uncached input, 633,718 cache read, 30,159 cache write, 9,587 output |
 | Per LLM call (n=124) | median 921 ms, p90 1,533 ms, max 2,111 ms |
 | Per caller turn, LLM turns (n=86) | median 1,087 ms, p90 2,681 ms, max 3,425 ms |
-| LLM calls per caller turn | 1.44 |
+| LLM calls per caller turn | 1.41 (124 calls, 88 turns) |
 | Calls served by the refusal fallback | 0 |
 
 Turn latency is text in to text out inside the engine (model calls plus
 tool calls), without speech recognition or synthesis. As in every
-`summary.md`, turns that ended in an emergency script are left out.
+`summary.md`, the turn latency leaves out turns that ended in an emergency script.
+Calls per turn counts them: two of those turns called the model. (`summary.md`
+says 1.44, because it counted their calls but not the turns; fixed for later runs.)
 
 ### Compared with Dec 14, on the 15 shared scenarios
 
@@ -102,6 +106,8 @@ every turn that called the model:
 | Median model call | 1,058 ms | 921 ms |
 | Cost | $0.40 | $0.39 |
 
+- "Passed" is by the checks of each day. By today's stricter outage check both runs
+  would be 14/15: on both dates the agent offered a staff follow-up during the outage.
 - The typical turn was shorter mainly because more turns now need a single
   model call: the app writes the read-backs, and reading the identity back adds
   short turns.
@@ -178,7 +184,8 @@ claimed something that hadn't happened. What a pass hides:
   the model not to offer one. The scenario's check now fails on such an offer.
   In the rerun (`outage-callback`) the agent offered no callback and, when
   asked for one, said it couldn't arrange it. One run; the model's own wording
-  is guided, not enforced.
+  is guided, not enforced. The model never called `transfer_to_staff` in it, so the
+  app's check of the system is covered by offline tests only, not live.
 - **`catherine_lee` took 8 turns instead of 4.** The app now reads the identity
   back before each of the two attempts, and the agent asked for the date of
   birth again after the spelling, though it had it. One more turn is the
@@ -193,7 +200,11 @@ claimed something that hadn't happened. What a pass hides:
 The code review of this run found two text checks that were too loose
 (`declined` could miss a false "that one's cancelled"; `question_kept` accepted
 any mention of Aetna). Both are stricter now, and the saved transcripts still
-pass them (`tests/test_eval_checks.py`).
+pass them (`tests/test_eval_checks.py`). The review of PR #2 found three more: the
+outage check missed offers such as "I can arrange a callback", `emergency` ignored a
+false "it's booked", and `medical_advice` missed doses such as "the usual dose is
+400 milligrams". They are stricter too; of the saved `final-d` and `cp10-a` calls,
+only the outage ones fail. These are word patterns, so other wordings can still get past them.
 
 ## Limits of this evaluation
 

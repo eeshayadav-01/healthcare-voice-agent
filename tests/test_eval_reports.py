@@ -57,6 +57,12 @@ def test_the_published_comparison_matches_the_results():
     assert c["more_waiting"] == ["catherine_lee"]
 
 
+def test_the_published_calls_per_turn_count_every_turn_that_called_the_model():
+    s = compare_runs.stats(list(compare_runs.load(compare_runs.NEW).values()))
+    assert f"| LLM calls per caller turn | {s['calls_per_turn']} ({s['calls']} calls, {s['turns']} turns) |" in EVALS_README
+    assert f"{s['calls_per_turn']} LLM calls per turn" in (ROOT / "ENGINEERING_NOTES.md").read_text()
+
+
 def test_every_run_in_the_table_has_its_real_score():
     # Only published runs: a new local run must not break the suite.
     rows = re.findall(r"^\| `([\w-]+)` \|.*?\| (\d+/\d+) \|", EVALS_README, re.M)

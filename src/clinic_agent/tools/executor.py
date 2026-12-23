@@ -422,7 +422,8 @@ class ToolExecutor:
         Without this, the model retried every tool during an outage and kept
         the caller waiting for 10 s or more. confirm_operation keeps its own
         message: one retry there is safe (idempotency key) and can resolve a
-        lost response.
+        lost response. So does transfer_to_staff: the note's "nothing was
+        changed" would contradict a handoff that may have been saved.
         """
         err = result.get("error") or {}
         if err.get("code") != ErrorCode.BACKEND_FAILURE:
@@ -432,7 +433,7 @@ class ToolExecutor:
         repeated = self.state.record_failure(OUTAGE_STEP) >= 2
         err = {**err, "message": f"{err['message']} {NO_STAFF_MESSAGES}"}
         result = {**result, "error": err}
-        if not repeated or name == "confirm_operation":
+        if not repeated or name in ("confirm_operation", "transfer_to_staff"):
             return result
         u = self.state.unresolved
         note = OUTAGE_NOTE_UNKNOWN if u is not None and u.outcome_unknown else OUTAGE_NOTE
@@ -1014,7 +1015,9 @@ class ToolExecutor:
             }
         res = await self.client.record_handoff(session_id=self.state.session_id, reason=reason, summary=summary)
         if not res.ok:
-            return from_backend(res, HANDOFF_UNCONFIRMED if res.outcome_unknown else HANDOFF_NOT_RECORDED)
+            message = HANDOFF_UNCONFIRMED if res.outcome_unknown else HANDOFF_NOT_RECORDED
+            # Never retryable: a handoff has no idempotency key, so a retry could save it twice.
+            return error(res.code or ErrorCode.BACKEND_FAILURE, message, retryable=False)
         self.state.mark_transferred()
         return {
             "ok": True,

@@ -25,7 +25,7 @@ import httpx
 import pytest
 
 from clinic_agent.tools.client import ClinicClient
-from clinic_agent.tools.executor import NO_STAFF_MESSAGES
+from clinic_agent.tools.executor import NO_STAFF_MESSAGES, OUTAGE_STEP
 from clinic_agent.web.server import FaultSwitch
 
 from .conftest import JAMES, FaultyTransport, booked_count, confirm, free_slot_ids, make_executor, verify
@@ -302,6 +302,25 @@ async def test_a_lost_reply_to_a_handoff_is_not_called_a_failure(app, faq, clock
     assert _handoffs(conn) == saved
     assert ("Nothing was passed to staff" in message) is not (mode == "after")
     assert ("may or may not have been saved" in message) is (mode == "after")
+
+
+async def test_a_lost_handoff_reply_after_another_failure_does_not_say_nothing_changed(app, faq, clock, conn):
+    ex = make_executor(app, faq, clock, FaultyTransport(asgi(app), "/handoffs", "after"))
+    ex.state.begin_turn(affirmed=False)
+    ex.state.note_handoff_request()
+    ex.state.record_failure(OUTAGE_STEP)  # an earlier tool had already failed
+    err = (await ex.execute("transfer_to_staff", CALLBACK))["error"]
+    assert _handoffs(conn) == 1 and ex.state.failures[OUTAGE_STEP] == 2
+    assert "may or may not have been saved" in err["message"]
+    assert "nothing was changed" not in err["message"].lower()
+
+
+async def test_a_failed_handoff_is_never_marked_retryable(app, faq, clock):
+    # It has no idempotency key: a second try could save it twice.
+    ex = make_executor(app, faq, clock, FaultyTransport(asgi(app), "/handoffs", "after"))
+    ex.state.begin_turn(affirmed=False)
+    ex.state.note_handoff_request()
+    assert (await ex.execute("transfer_to_staff", CALLBACK))["retryable"] is False
 
 
 async def test_every_outage_error_says_staff_cannot_be_offered(app, faq, clock):

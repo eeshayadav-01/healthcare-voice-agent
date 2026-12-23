@@ -368,14 +368,18 @@ slot was taken. Now:
   say yes, and the original key is reused, so a late first commit could
   only replay.
 
-**No callback offers during an outage** (2026-12-22, run live once). Handoffs are
+**No callback offers during an outage** (2026-12-22; the wording was run live once,
+the check before a handoff is tested offline only). Handoffs are
 saved in the same backend, but the app offered them, and asked what they were
 about, without checking. `transfer_to_staff` now first asks the backend's
 `/health` (2 s at most) and otherwise returns "could not be recorded"; if the reply
 to a handoff is lost, the model is told it may or may not have been saved. Every
 backend failure also tells the model not to offer staff, because it did so in
 its own words too. *Trade-off:* if only one endpoint fails, the agent won't
-suggest staff, though a caller who asks still gets the handoff.
+suggest staff, though a caller who asks still gets the handoff. *Known limits:*
+`/health` doesn't touch the database, so with a broken database the agent can still
+offer a handoff and must then say it wasn't saved; and `lookup_faq`, which needs no
+backend, resets the outage count and suggests staff when it finds no answer.
 
 **Review finding 7** (the client's 5 s timeout did nothing in-process):
 httpx applies its timeouts in its network layer, which `ASGITransport`
@@ -816,9 +820,10 @@ and session state after the call (and a few checks on reply text). Every
 transcript was also read by hand. Results and transcripts:
 [`evals/README.md`](evals/README.md) and `evals/results/`.
 
-**Latest text run** (`cp10-a`, 2026-12-22, measured): 19/19 passed; $0.47 for
+**Latest text run** (`cp10-a`, 2026-12-22, measured): 19/19 passed (18/19 by the
+outage check made stricter afterwards); $0.47 for
 the run, $0.025 per conversation; per LLM call median 921 ms / p90 1,533 ms;
-per caller turn median 1,087 ms / p90 2,681 ms; 1.44 LLM calls per turn. On the
+per caller turn median 1,087 ms / p90 2,681 ms; 1.41 LLM calls per turn. On the
 15 scenarios shared with `final-d`, the median turn went from 1,788 to
 1,063 ms, mainly because more turns need only one model call (45 of 71, was
 26 of 64); one run each. What the transcripts show beyond the passes is in
