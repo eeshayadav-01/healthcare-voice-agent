@@ -87,6 +87,7 @@ const Timeline = (() => {
     for (let i = from; i < (upTo < 0 ? steps.length : upTo); i++) {
       const line = words(steps[i].say);
       if (line.filter((w) => heard.has(w)).length / line.length >= 0.6) return i;
+      if (i === from && ["yes", "no"].includes(line[0]) && heard.has(line[0])) return i; // a bare "yes" will do
     }
     return -1;
   }

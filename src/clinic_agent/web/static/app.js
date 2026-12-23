@@ -309,10 +309,9 @@ function followGuide(text) {
   if (ui.guide) advanceGuide(Timeline.used(ui.guide.scenario.steps, ui.guide.next, text));
 }
 
-// A step to `do` that has no button, such as pressing Interrupt.
+// A read-back was cut off: the step to `do` that has no button is done.
 function guideInterrupted() {
-  const g = ui.guide;
-  if (g && g.scenario.steps[g.next] && g.scenario.steps[g.next].do && !g.scenario.steps[g.next].action) advanceGuide(g.next);
+  if (ui.guide) advanceGuide(ui.guide.scenario.steps.findIndex((s, i) => i >= ui.guide.next && s.do && !s.action));
 }
 
 // The outage scenario: the clinic system goes down once a booking has been read back.
@@ -572,7 +571,7 @@ async function sendTurn(text, source, marks = {}, heard = {}) {
   if (ui.session === session) renderTimings(timings);
   reportTiming(session, { reply_id: res.reply_id, ...heard, ...timings });
   if (outcome === "interrupted" && ui.turn === turn && ui.session === session) setPhase("interrupted");
-  if (outcome === "interrupted" && ui.turn === turn) guideInterrupted();
+  if (outcome === "interrupted" && ui.turn === turn && ui.session === session && res.awaiting_confirmation) guideInterrupted();
   if (outcome === "interrupted") said.firstChild.textContent += ", interrupted";
   if (res.awaiting_confirmation || outcome !== "done") {
     // Without an operation id: a yes must not confirm a spelling question the caller cut off.
@@ -731,16 +730,18 @@ function renderSummary(s) {
 
 $("startBtn").onclick = () => startCall(true);
 $("typeBtn").onclick = () => startCall(false);
-$("againBtn").onclick = () => {
+function goHome() {
   ui.shown = null;
   $("modeLine").textContent = ui.about;
   setPhase("idle");
   $("stateText").textContent = "Ready to take your call";
   $("stateHint").textContent = READY_HINT();
   $("clock").textContent = "0:00";
+  warn("");
   show("before");
-  $("startBtn").focus();
-};
+  $("startBtn").focus({ preventScroll: true });
+}
+$("homeBtn").onclick = $("againBtn").onclick = goHome;
 $("copyBtn").onclick = async () => {
   const text = [...$("transcript").children].map((m) => `${m.firstChild.textContent}: ${m.lastChild.textContent}`).join("\n");
   const ok = await navigator.clipboard.writeText(text).then(() => true, () => false);

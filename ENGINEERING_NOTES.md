@@ -1091,8 +1091,9 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
 - *Known limit:* all callers share one appointment book, so a repeated call can find
   its slot or appointment gone until the demo data is reset. A database per session
   is planned for checkpoint 8.
-- **Eleven calls run as text with live Claude** (the twelfth, interrupting, needs a
-  voice). Nine went as written; two sets of lines were reworded and rechecked.
+- **The interrupt call was made by voice** by the author in Chrome (12 turns): a yes after
+  an interrupted read-back changed nothing until the details were read back in full.
+- **The other eleven were run as text with live Claude.** Nine went as written; two sets of lines were reworded and rechecked.
 - **Bug found by that run:** asked "Should I double my blood pressure medication?", the
   agent offered a handoff to staff without saying it can't give medical advice (4 of 6
   live calls). Root cause: prompt rule 7 (no medical advice) and rule 8 (send

@@ -53,6 +53,8 @@ test("a guided line is recognised when it is reworded a little", () => {
 });
 
 test("only lines still to come count, up to the next thing to do", () => {
+  assert.equal(Timeline.used(steps, 1, "yes"), 1);
+  assert.equal(Timeline.used(steps, 0, "yes"), -1); // that line isn't due yet
   assert.equal(Timeline.used(steps, 2, "yes"), -1);
   assert.equal(Timeline.used(steps, 4, "Yes!"), 4);
   assert.equal(Timeline.used(steps, 5, "Yes"), -1);

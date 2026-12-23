@@ -11,10 +11,10 @@
 <body data-view="before" data-mic="/static/mic.js">
   <a class="skip" href="#main">Skip to the demo</a>
   <header class="top"><div class="wrap">
-    <div class="brand">
+    <a class="brand" href="/" aria-label="Sunrise Voice Agent by Eesha Bandaru, home page">
       <svg aria-hidden="true" width="36" height="36" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#0E3634"/><g stroke="#8FD0C4" stroke-width="2.6" stroke-linecap="round"><path d="M8 20v-3M13 23v-9M18 27V9M23 23v-9M28 20v-3"/></g></svg>
       <div><b>Sunrise Voice Agent</b><span>by Eesha Bandaru</span></div>
-    </div>
+    </a>
     <nav aria-label="Main">
       <a href="/" aria-current="page">Live demo</a>
       <a href="https://github.com/eeshayadav-01/healthcare-voice-agent">GitHub</a>
@@ -25,6 +25,7 @@
   <main id="main" class="wrap">
     <!-- After a call -->
     <section id="summary" class="summary" data-in="after" aria-labelledby="sumTitle">
+      <button id="homeBtn" class="btn home"><span aria-hidden="true">←</span> Back to home page</button>
       <div>
         <h1 id="sumTitle" tabindex="-1">Call ended</h1>
         <p id="sumLine" class="lead" role="status"></p>
