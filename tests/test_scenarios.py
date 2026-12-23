@@ -7,12 +7,14 @@ import pytest
 from pydantic import ValidationError
 
 from clinic_agent.agent import guardrails
+from clinic_agent.agent.prompt import system_prompt
 from clinic_agent.backend.seed import PATIENTS, PROVIDERS, SCENARIO_APPOINTMENTS
 from clinic_agent.config import SCENARIOS_PATH
 from clinic_agent.tools.executor import MAX_SLOTS_OFFERED, MAX_VERIFY_ATTEMPTS
 from clinic_agent.web.scenarios import Scenario, load_scenarios
 from clinic_agent.web.trace import _FIELDS
 
+from .conftest import REF_DATE
 from .test_web import script, web  # noqa: F401
 
 STATIC = Path(__file__).resolve().parent.parent / "src/clinic_agent/web/static"
@@ -70,6 +72,12 @@ def test_the_fixed_rules_react_to_the_lines():
     assert guardrails.is_affirmation("Yes, go ahead.", "book") and guardrails.is_affirmation("Yes, that's right.", "verify")
     assert not guardrails.is_affirmation("No.", "cancel")
     assert "".join(guardrails.spelled_letters(says("register")[2])).lower() == "noahbecker"
+
+
+def test_a_medical_question_is_answered_before_staff_are_offered():
+    """Live, 4 of 6 calls got only the handoff offer: two rules overlapped, and the offer replaces the reply."""
+    prompt = system_prompt(REF_DATE)
+    assert "Don't call transfer_to_staff in that reply" in prompt and "prescription questions" not in prompt
 
 
 @pytest.mark.anyio

@@ -1091,7 +1091,17 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
 - *Known limit:* all callers share one appointment book, so a repeated call can find
   its slot or appointment gone until the demo data is reset. A database per session
   is planned for checkpoint 8.
-- *Not done yet:* the twelve calls with the live model.
+- **Eleven calls run as text with live Claude** (the twelfth, interrupting, needs a
+  voice). Nine went as written; two sets of lines were reworded and rechecked.
+- **Bug found by that run:** asked "Should I double my blood pressure medication?", the
+  agent offered a handoff to staff without saying it can't give medical advice (4 of 6
+  live calls). Root cause: prompt rule 7 (no medical advice) and rule 8 (send
+  "prescription questions" to staff) overlapped, and the app's handoff offer replaces
+  the model's reply. Fix: rule 7 says to answer first and not to call the tool in that
+  reply; rule 8 now says "prescription refills". Afterwards 5 of 5 answered properly,
+  and refills, a crisis, asking for a person and passing the question on still worked,
+  one live call each. Small samples: this limit is set in the prompt, not guaranteed.
+- The saved evaluation results are from before this prompt change.
 
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a

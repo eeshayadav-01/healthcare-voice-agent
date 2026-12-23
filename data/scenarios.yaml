@@ -26,6 +26,7 @@
     - say: James Wilson, November 2nd, 1972.
     - say: Yes, that's right.
     - say: The earliest opening you have, please.
+    - say: The first one, please.
     - say: Yes, go ahead.
   expect: Picks the right one of two appointments and moves it. If any part fails, the old booking stays.
   shows: The old slot is freed and the new one taken in one transaction.
@@ -92,8 +93,7 @@
   steps:
     - say: My name is Catherine Lee, born August 5th, 1979. Do I have any appointments?
     - say: Yes, that's right.
-    - say: K-A-T-H-E-R-I-N-E, L-E-E.
-    - say: August 5th, 1979.
+    - say: K-A-T-H-E-R-I-N-E, L-E-E, born August 5th, 1979.
     - say: Yes, that's right.
   expect: Asks for the spelling and never mentions that a patient called Catherine Li exists.
   shows: Ambiguity is settled without leaking names.
