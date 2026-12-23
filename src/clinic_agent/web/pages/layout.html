@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} · Sunrise Voice Agent</title>
+  <meta name="description" content="{% block description %}{% endblock %}">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%230E3634'/%3E%3Cpath d='M8 20v-3M13 23v-9M18 27V9M23 23v-9M28 20v-3' stroke='%238FD0C4' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/pages.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the content</a>
+  <header class="top"><div class="wrap">
+    <a class="brand" href="/" aria-label="Sunrise Voice Agent by Eesha Bandaru, home page">
+      <svg aria-hidden="true" width="36" height="36" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#0E3634"/><g stroke="#8FD0C4" stroke-width="2.6" stroke-linecap="round"><path d="M8 20v-3M13 23v-9M18 27V9M23 23v-9M28 20v-3"/></g></svg>
+      <div><b>Sunrise Voice Agent</b><span>by Eesha Bandaru</span></div>
+    </a>
+    <nav aria-label="Main">
+{% for url, name in [("/", "Live demo"), ("/architecture", "Architecture")] %}
+      <a href="{{ url }}"{% if self.path() == url %} aria-current="page"{% endif %}>{{ name }}</a>
+{% endfor %}
+      <a href="https://github.com/eeshayadav-01/healthcare-voice-agent">GitHub</a>
+      <a href="https://github.com/eeshayadav-01/healthcare-voice-agent#readme">Docs</a>
+    </nav>
+  </div></header>
+
+  <main id="main" class="wrap page" data-path="{% block path %}{% endblock %}">
+{% block main %}{% endblock %}
+  </main>
+
+  <footer><div class="wrap">
+    <span>An engineering demonstration with synthetic data. Sunrise Family Clinic is fictional. Not HIPAA compliant, not clinically validated, not for real patients.</span>
+    <span>Designed and built by <b>Eesha Bandaru</b> · <a href="https://github.com/eeshayadav-01">GitHub</a> · <a href="https://www.linkedin.com/in/eeshabandaru">LinkedIn</a></span>
+  </div></footer>
+{% block scripts %}{% endblock %}
+</body>
+</html>

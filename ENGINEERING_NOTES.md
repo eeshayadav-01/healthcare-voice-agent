@@ -1106,6 +1106,14 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
   one live call each. Small samples: this limit is set in the prompt, not guaranteed.
 - The evaluation was rerun after this prompt change (§7).
 
+### Portfolio checkpoint 5: the Architecture page and decision records (2026-12-22, tested offline and in Chrome)
+- **`/architecture`** is rendered on the server (`web/pages.py`, Jinja2) and works without
+  JavaScript. Limits such as the 0.9 s hold are read from the code's own constants.
+- **`docs/adr/`** has twelve records. Each says whether its reason was documented at the
+  time (checked in git: the commit that made the decision or its notes) or in hindsight.
+- `tests/test_pages.py` follows every link: other pages, headings, and files in this
+  repository.
+
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a
   burst of new sessions can evict live ones (cap of 50, oldest first).

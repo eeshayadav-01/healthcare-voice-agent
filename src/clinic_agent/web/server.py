@@ -18,8 +18,6 @@ the fault switch makes that transport fail on demand.
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import re
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -48,6 +46,7 @@ from clinic_agent.observability import configure_logging, emit, notify, watch
 from clinic_agent.speech import speech_segments
 from clinic_agent.tools.client import ClinicClient
 from clinic_agent.tools.faq import FaqKnowledgeBase
+from clinic_agent.web import pages
 from clinic_agent.web.listening import BYTES_PER_S, Listener
 from clinic_agent.web.scenarios import load_scenarios
 from clinic_agent.web.trace import Trace
@@ -67,15 +66,6 @@ class FreshStaticFiles(StaticFiles):
         response = super().file_response(*args, **kwargs)
         response.headers.update(NO_CACHE)
         return response
-
-
-def index_page() -> str:
-    """index.html with a content hash in each static URL, so a changed file is never served from cache."""
-    def versioned(m: re.Match[str]) -> str:
-        digest = hashlib.sha256((STATIC / m.group(1)).read_bytes()).hexdigest()[:12]
-        return f'"/static/{m.group(1)}?v={digest}"'
-
-    return re.sub(r'"/static/([\w.-]+)"', versioned, (STATIC / "index.html").read_text(encoding="utf-8"))
 
 
 FaultMode = Literal["down", "lose_response", "slow"]
@@ -261,7 +251,11 @@ def create_web_app(
 
     @app.get("/")
     def index() -> HTMLResponse:
-        return HTMLResponse(index_page(), headers=NO_CACHE)
+        return HTMLResponse(pages.home(), headers=NO_CACHE)
+
+    @app.get("/architecture")
+    def architecture() -> HTMLResponse:
+        return HTMLResponse(pages.architecture(BACKEND_TIMEOUT_S), headers=NO_CACHE)
 
     probe: LLMProvider = provider_factory()  # mode is fixed for the process lifetime
 

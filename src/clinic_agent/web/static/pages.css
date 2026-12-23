@@ -1,0 +1,65 @@
+/* The text pages: architecture, evaluations and case study. The basics are in style.css. */
+.page { padding-top: 48px; }
+.page > h1 { max-width: 22ch; margin-bottom: 16px; }
+.page section { margin-top: 64px; }
+.page h2 { font-size: 34px; font-weight: 500; letter-spacing: -.025em; line-height: 1.15; }
+.page h2 + * { margin-top: 12px; }
+.page .lead { max-width: 68ch; }
+.page a, .page dd, .page td { overflow-wrap: anywhere; }
+
+.diagram { margin: 32px 0 0; }
+.diagram svg { display: block; width: 100%; height: auto; font-size: 14px; }
+.diagram svg text { fill: var(--ink); text-anchor: middle; }
+.diagram svg text.start, .diagram svg .servername { text-anchor: start; }
+.diagram .t { font-size: 16px; font-weight: 700; }
+.diagram .server { fill: var(--deep); }
+.diagram svg .servername { fill: #fff; font-size: 16px; font-weight: 600; }
+.diagram .box rect { fill: #fff; stroke: var(--edge); }
+.diagram .outside rect { fill: var(--mint); stroke: var(--mint); }
+.diagram .lines path { fill: none; stroke: #7F9A97; stroke-width: 2; marker-end: url(#arrow); }
+.diagram .lines .both { marker-start: url(#arrow); }
+.diagram marker path { fill: #7F9A97; }
+.diagram .labels text { fill: var(--muted); }
+.diagram figcaption { margin-top: 16px; }
+.diagramlist { display: none; }
+
+.turnsteps { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 28px 24px; }
+.page h2 + .turnsteps { margin-top: 24px; }
+.turnsteps li { border-top: 3px solid var(--teal); padding-top: 14px; }
+.turnsteps h3 { font-size: 18px; margin: 0 0 6px; }
+.turnsteps p, .part dd { color: var(--muted); }
+.turnsteps + .note { margin-top: 24px; }
+
+
+.lead + .parts { margin-top: 24px; }
+.parts { grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); overflow: hidden; }
+.partlist { padding: 12px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.partlist[hidden] + .partcards { grid-column: 1 / -1; }
+.partlist button { min-height: 44px; padding: 8px 14px; text-align: left; font-weight: 500; color: var(--ink); background: transparent; border: 0; border-radius: 8px; }
+.partlist button:hover { background: #F3F1EB; }
+.partlist button[aria-pressed="true"] { background: var(--tint); font-weight: 600; }
+.part { padding: 32px; display: flex; flex-direction: column; gap: 22px; }
+.part + .part { border-top: 1px solid var(--line); }
+.part:focus { outline: none; }
+.part h3 { font-size: 24px; margin: 0; }
+.part .what { font-size: 18px; }
+.part dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 22px 32px; }
+.part dt { font-weight: 600; margin-bottom: 2px; }
+.sources { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-wrap: wrap; gap: 0 24px; font-size: 15px; }
+.sources a { min-height: 36px; display: inline-flex; align-items: center; }
+.sources .mono { font-size: 14px; }
+
+@media (max-width: 900px) {
+  .page { padding-top: 32px; }
+  .page h2 { font-size: 28px; }
+  .parts { grid-template-columns: minmax(0, 1fr); }
+  .partlist { border-right: 0; border-bottom: 1px solid var(--line); }
+  .part { padding: 24px 20px; }
+}
+@media (max-width: 760px) {
+  /* The drawing would be too small to read, so the same path is a list. */
+  .diagram svg, .diagram .key { display: none; }
+  .diagramlist { display: flex; flex-direction: column; }
+  .diagramlist li { padding: 10px 0 10px 16px; border-left: 3px solid var(--teal); color: var(--muted); }
+  .diagramlist b { display: block; color: var(--ink); }
+}

@@ -19,9 +19,10 @@ immediate 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 864, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 896, no API key and no network (`uv run pytest`) |
 | Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Live voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
+| Decision records | [docs/adr](docs/adr/README.md): twelve decisions, why, and what each one costs |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
 
 ## Architecture
@@ -118,6 +119,9 @@ start page also has a button that resets the demo data. The session API's `/faul
 takes `"mode": "lose_response"` (the backend writes, then the response is
 lost) or `"slow"` (no answer before the 5 s timeout).
 
+The app also serves `/architecture`: a diagram, the life of one voice turn, and a card for
+each component.
+
 **Text CLI** (same engine):
 
 ```bash
@@ -164,7 +168,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 864 deterministic tests, no API calls
+uv run pytest                          # 896 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; logs spend)
 ```
 
@@ -250,10 +254,11 @@ src/clinic_agent/
   speech.py    reply text -> what is spoken ("Dr." -> "Doctor", spelled names)
   tools/       executor.py (session-aware tool layer), client.py (HTTP), faq.py
   backend/     FastAPI + SQLite mock practice system, deterministic seed
-  web/         session API + static browser voice UI
+  web/         session API, static browser voice UI, and the text pages (pages.py, pages/)
   clinic_calendar.py   holiday closures: the one list for seed, search, booking and FAQ
   cli.py, config.py, clock.py, observability.py
 data/clinic_faq.yaml   the only source for FAQ answers (holiday list filled in from clinic_calendar.py)
+docs/adr/              decision records
 evals/                 live end-to-end harness and results
 tests/                 deterministic tests
 ```
