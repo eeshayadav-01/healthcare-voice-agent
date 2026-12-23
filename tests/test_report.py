@@ -1,10 +1,13 @@
 """The Evaluations page shows what the committed result files say, and nothing else."""
 
+import copy
 import json
 import re
 import statistics
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "evals"))
@@ -65,3 +68,52 @@ def test_the_medical_evidence_is_complete_and_holds_nothing_private():
         # The two kinds of reply: an answer, or only the app's offer of staff.
         assert build_report.said_no_advice(call["agent"]) is (call["tools"] == [])
     assert not re.search(r"sess_|sk-|@|\d{3}-\d{3}-\d{4}", text)
+
+
+# ------------------------------------------------- the page with other results
+
+
+def page_with(text=None, comparison=None) -> str:
+    """The page as it would be for another run."""
+    r = copy.deepcopy(REPORT)
+    r["text"].update({"run": "20270101-120000", **(text or {})})
+    r["comparison"].update(comparison or {})
+    return " ".join(re.sub(r"<[^>]+>", " ", pages._render("evaluations.html", r=r)).split())
+
+
+def test_the_page_works_for_a_run_without_failures():
+    page = page_with({"passed": 19, "failed": []}, {"new": REPORT["comparison"]["new"] | {"passed": 15}})
+    assert "19 of 19 live test calls passed" in page
+    for text in ("The miss was", "that failed", "failed call", "new patient, or"):
+        assert text not in page, text
+
+
+@pytest.mark.parametrize("failed", [["emergency"], ["duplicate_yes"], ["duplicate_yes", "cancel"]])
+def test_another_failure_does_not_get_the_story_of_this_one(failed):
+    page = page_with({"passed": 19 - len(failed), "failed": failed})
+    assert all(name in page for name in failed)
+    for text in ("The miss was the test's", "Are you a new patient", "passed its one rerun"):
+        assert text in PAGE and text not in page, text
+
+
+def test_the_reasons_in_the_comparison_belong_to_the_runs_they_explain():
+    reason = "the misheard name failed the first check"
+    assert reason in PAGE and "mainly because" in PAGE
+    other = page_with(comparison={"more_waiting": ["cancel"]})
+    assert "The total wait was longer in cancel ." in other and reason not in other and "mainly because" not in other
+    assert "The total wait was longer" not in page_with(comparison={"more_waiting": []})
+
+
+def test_a_local_live_run_does_not_make_the_report_out_of_date(tmp_path, monkeypatch):
+    """Every live run adds to the ledger, also the ones that are never published."""
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text(build_report.live_e2e.LEDGER.read_text(encoding="utf-8") + '{"run": "local", "cost_usd": 0.5, "scenarios": 19}\n', encoding="utf-8")
+    monkeypatch.setattr(build_report.live_e2e, "LEDGER", ledger)
+    assert build_report.build() == REPORT
+
+
+def test_no_histogram_bar_can_be_squeezed_by_its_label():
+    """A bar that may shrink is drawn too short when it is the tallest. Heights were also measured in Chrome."""
+    css = (pages.STATIC / "pages.css").read_text(encoding="utf-8")
+    [bar] = re.findall(r"^\.bars i \{(.*?)\}", css, re.M)
+    assert "flex: none" in bar

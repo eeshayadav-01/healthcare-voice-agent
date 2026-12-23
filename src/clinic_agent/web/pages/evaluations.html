@@ -1,5 +1,7 @@
 {% extends "layout.html" %}
 {% set t, c, v, ch = r.text, r.comparison, r.voice, r.changes %}
+{# The explanations below come from reading this run's transcripts. For any other result the page shows only the figures. #}
+{% set known = t.run == "20261222-211118" and t.failed == ["duplicate_yes"] %}
 {% block title %}Evaluations{% endblock %}
 {% block description %}What was measured, on how many calls, with which model, and how to repeat it. Text and voice results are kept apart.{% endblock %}
 {% block path %}/evaluations{% endblock %}
@@ -26,7 +28,7 @@
 </article>
 {% endmacro %}
 {% block main %}
-    <h1>{{ t.passed }} of {{ t.scenarios }} live test calls passed. The miss was the test's.</h1>
+    <h1>{{ t.passed }} of {{ t.scenarios }} live test calls passed.{% if known %} The miss was the test's.{% endif %}</h1>
     <p class="lead">These are saved results, not live figures. Text and voice were measured separately and can't be compared: different calls, different code, and speech on both ends of the voice ones. Your own call is measured on the <a href="/">demo page</a>.</p>
     <ul class="jump">
       <li><a href="#text">Text calls</a></li><li><a href="#voice">Voice calls</a></li><li><a href="#compared">Compared with {{ c.old_date|day }}</a></li><li><a href="#changed">What testing changed</a></li><li><a href="#method">Method and limits</a></li><li><a href="#repeat">Run it yourself</a></li>
@@ -44,8 +46,13 @@
           <div><dt>average Claude cost per call</dt><dd>${{ "%.3f"|format(t.cost_per_call_usd) }}</dd></div>
         </dl>
       </div>
+{% if known %}
       <h3>The one that failed</h3>
-      <p>In <span class="mono">{{ t.failed[0] }}</span>, the agent asked "Are you a new patient, or have you been to the clinic before?" The scripted caller had no answer, said its next lines anyway, and never reached a booking. The agent booked nothing and said so. The script can answer now, and the call <a href="{{ repo('evals/results/' ~ r.rerun.run ~ '/summary.md') }}">passed its one rerun</a>. The first result stays in the count.</p>
+      <p>In <span class="mono">duplicate_yes</span>, the agent asked "Are you a new patient, or have you been to the clinic before?" The scripted caller had no answer, said its next lines anyway, and never reached a booking. The agent booked nothing and said so. The script can answer now, and the call <a href="{{ repo('evals/results/' ~ r.rerun.run ~ '/summary.md') }}">passed its one rerun</a>. The first result stays in the count.</p>
+{% elif t.failed %}
+      <h3>What failed</h3>
+      <p><span class="mono">{{ t.failed|join(", ") }}</span>. The transcripts below show what was said.</p>
+{% endif %}
       <details>
         <summary>All {{ t.scenarios }} scenarios</summary>
         <div class="scroll" role="region" aria-label="All scenarios" tabindex="0"><table>
@@ -90,11 +97,18 @@
         </tbody>
       </table></div>
       <ul class="points">
+{% if known %}
         <li>The typical reply got shorter mainly because more turns need one model call: the app now writes the read-backs, and reading back the caller's identity adds short turns.</li>
+{% endif %}
 {% if c.offered_unsaveable_callback == ["old"] %}
         <li>By today's checks the {{ c.old_date|day }} run would score {{ c.old.passed - 1 }} of {{ c.scenarios }}. During the outage it offered a staff callback it had no way to save. A later check catches that.</li>
 {% endif %}
-        <li>Not everything got faster. The total wait was longer in <span class="mono">{{ c.more_waiting|join(", ") }}</span>, where the caller has to spell a misheard name. The failed call is included as it ran.</li>
+{% if c.more_waiting %}
+        <li>Not everything got faster. The total wait was longer in <span class="mono">{{ c.more_waiting|join(", ") }}</span>.{% if known and c.more_waiting == ["catherine_lee"] %} The app now checks the details as soon as the caller agrees to them, so the misheard name failed the first check, and the scripted caller repeated itself twice.{% endif %}</li>
+{% endif %}
+{% if c.new.passed < c.scenarios %}
+        <li>The {{ c.new_date|day }} figures include {{ "the failed call" if c.scenarios - c.new.passed == 1 else "the failed calls" }}.</li>
+{% endif %}
       </ul>
       <p class="note">Source: <a href="{{ repo('evals/compare_runs.py') }}">the script that compares them</a>, <a href="{{ repo('evals/results/20261214-142206-final-d/summary.md') }}">the {{ c.old_date|day }} run</a>.</p>
     </section>
@@ -139,7 +153,7 @@
         <div><h3>A failed move keeps the old appointment</h3><p>A forced error between the two writes undoes both. <a href="{{ repo('tests/test_service.py') }}">Tests</a></p></div>
         <div><h3>Emergencies stop booking</h3><p>A fixed 911 or 988 script, then no new changes for the rest of the call. <a href="{{ repo('tests/test_emergencies.py') }}">Tests</a></p></div>
         <div><h3>A lost reply doesn't book twice</h3><p>The same key replays the first result instead of booking again. <a href="{{ repo('tests/test_outages.py') }}">Tests</a></p></div>
-        <div><h3>Tests that can fail</h3><p>At several checkpoints, protections were removed one at a time to see whether the suite noticed. Where it didn't, tests were added or the rule was dropped. <a href="{{ repo('ENGINEERING_NOTES.md') }}#4-safety-invariants-and-how-each-is-enforced-m1--cp2cp4-tested">List</a></p></div>
+        <div><h3>Tests that can fail</h3><p>At several checkpoints, protections were removed one at a time to see whether the suite noticed. Where it didn't, tests were improved or the rule was dropped. One backstop stayed untested, because another check already covers it. <a href="{{ repo('ENGINEERING_NOTES.md') }}#4-safety-invariants-and-how-each-is-enforced-m1--cp2cp4-tested">List</a></p></div>
       </div>
     </section>
 

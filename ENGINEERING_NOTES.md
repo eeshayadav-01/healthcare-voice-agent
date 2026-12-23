@@ -1131,6 +1131,18 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
 - `tests/test_case_study.py` builds every measurement in the text from the result files
   and fails on any that is left over, so a new number needs a source.
 
+### Review of portfolio checkpoints 5 to 7 (2026-12-22, tested offline and in Chrome)
+- **Histogram bars.** The tallest bar shared its column with its label and shrank to fit, so
+  it was drawn too short. The label now has its own space, and bars can't shrink.
+- **Explanations tied to their run.** `/evaluations` crashed for a run without failures and
+  told the `duplicate_yes` story for any other failure. Explanations now appear only for the
+  run they describe; any other run shows its figures and the names of failed scenarios.
+- **Wrong reason for `catherine_lee`.** The caller spelled the name in both runs. The longer
+  wait came from a failed first check and a scripted caller that repeated itself.
+- **The spend total left the report.** Nothing showed it, and any local live run changed it
+  and so failed the test suite.
+- **Decision record 4** compared medium effort on the old prompt with low effort on the new one.
+
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a
   burst of new sessions can evict live ones (cap of 50, oldest first).

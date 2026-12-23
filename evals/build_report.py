@@ -123,7 +123,6 @@ def build() -> dict:
             raise SystemExit(f"ENGINEERING_NOTES.md no longer says: {quote!r}")
     [tests] = re.findall(r"^\| Deterministic tests \| (\d+),", (ROOT / "README.md").read_text(encoding="utf-8"), re.M)
     rerun = compare_runs.load(RERUN)
-    ledger = [json.loads(line) for line in live_e2e.LEDGER.read_text(encoding="utf-8").splitlines()]
     return {
         "text": text_run(CURRENT),
         "rerun": {"run": RERUN, "date": day(RERUN), "scenarios": list(rerun), "passed": sum(bool(r["passed"]) for r in rerun.values())},
@@ -137,7 +136,6 @@ def build() -> dict:
         },
         "from_notes": [dict(zip(("what", "result", "sample", "date", "note"), row)) for row in FROM_NOTES],
         "offline_tests": int(tests),
-        "total_spend_usd": round(sum(row["cost_usd"] for row in ledger), 2),
     }
 
 

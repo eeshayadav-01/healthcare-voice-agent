@@ -66,6 +66,7 @@ def test_the_other_facts():
     assert "| 10 / 124 (" in session and "I made 10 calls with 124 turns" in FLAT
     assert len(re.findall(r"^\*\*\d\. ", session, re.M)) == 8 and "[eight issues]" in FLAT
     assert executor.MAX_VERIFY_ATTEMPTS == 2 and "Two failed checks lock it" in FLAT
+    assert R["text"]["failed"] == ["duplicate_yes"] and "The failed call was `duplicate_yes`" in FLAT
     assert R["offline_tests"] > 900 and "More than 900" in FLAT
     assert 'lost 11 of 48 lone "yes"/"no" clips' in NOTES
     results = (PROJECT_ROOT / "evals/results/20261222-211118/summary.md").read_text(encoding="utf-8")

@@ -13,7 +13,7 @@ Use `claude-opus-5-5` at low effort. At that setting, with the first prompt, the
 
 ## Alternatives
 
-- **Medium effort.** It also gave 0 notes in 12, but the median opening reply took 2.0 s instead of 0.65 s.
+- **Medium effort.** With the first prompt it gave 0 notes in 12, but the median opening reply took 2.0 s, against 1.4 s at low effort with the same prompt. Low effort with the added line took 0.65 s. The notes have no measurement of medium effort with that line.
 
 ## What it costs
 
