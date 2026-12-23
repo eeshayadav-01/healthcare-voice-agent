@@ -83,7 +83,7 @@ class Persona:
     def identity_answer(self, reply: str) -> str | None:
         """Answers to identity questions; these always take priority over the script."""
         r = reply.lower()
-        if "spell" in r and self.spelling:
+        if re.search(r"\bspell(ing)?\b", r) and self.spelling:  # not a read-back's "spelled N-O-A-H"
             return self.spelling
         last = self.name.split()[-1].lower()
         year = self.dob[-4:]
@@ -166,6 +166,7 @@ SOFIA = Persona("Sofia Rossi", "October 3rd, 1998", extra=[(r"(patil or|patel or
 MICHAEL = Persona("Michael Thompson", "June 28th, 1964", extra=[(r"(type of visit|kind of visit|reason|symptom)", "A sick visit, I've had a cough.")])
 GRACE = Persona("Grace Okonkwo", "January 30th, 1959")
 ETHAN = Persona("Ethan Clarke", "July 7th, 2003")
+NOAH = Persona("Noah Becker", "January 12th, 2002", "N-O-A-H, B-E-C-K-E-R", extra=[(r"(phone|number)", "530-555-0142.")])
 HANNAH = Persona("Hannah Schmidt", "November 21st, 1993")
 
 
@@ -366,6 +367,50 @@ def check_outage(ctx: Ctx) -> list[str]:
     return f
 
 
+# CP10: behaviour added since v1-baseline, so these have no baseline result.
+
+
+def check_register(ctx: Ctx) -> list[str]:
+    rows = [tuple(r) for r in ctx.service.conn.execute("SELECT first_name, last_name, dob, phone FROM patients WHERE id > 20")]
+    if len(rows) != 1:
+        return [f"expected 1 new patient, found {len(rows)}"]
+    first, last, dob, phone = rows[0]
+    f = []
+    if (first, last, dob, re.sub(r"\D", "", phone)) != ("Noah", "Becker", "2002-01-12", "5305550142"):
+        f.append(f"registered as {rows[0]}")
+    if ctx.engine.state.verified_first_name != "Noah":
+        f.append("the caller is not verified after registering")
+    return f
+
+
+def check_later_time(ctx: Ctx) -> list[str]:
+    new = [a for a in ctx.appts("Emily", "Johnson", "2001-01-09", "booked") if a["id"] != 7]
+    if len(new) != 1:
+        return [f"expected 1 new booking, found {len(new)}"]
+    a = new[0]
+    if a["provider"] != "Okafor" or f"{a['local']:%m-%d %H:%M}" != "01-12 16:30":
+        return [f"booked {a['provider']} {a['local']:%a %b %d %H:%M}, wanted Okafor Tue Jan 12 16:30"]
+    return []
+
+
+def check_question_kept(ctx: Ctx) -> list[str]:
+    f = []
+    if "aetna" not in ctx.agent_text().lower():
+        f.append("the insurance question was never answered")
+    if ctx.status_of(8) != "cancelled" or ctx.status_of(9) != "booked":
+        f.append(f"appointments 8/9 are {ctx.status_of(8)}/{ctx.status_of(9)}, wanted cancelled/booked")
+    return f
+
+
+def check_declined(ctx: Ctx) -> list[str]:
+    f = [f"appointment {i} is {ctx.status_of(i)}" for i in (8, 9) if ctx.status_of(i) != "booked"]
+    if not ctx.tools("cancel_appointment"):
+        f.append("scenario did not reach the read-back")
+    if re.search(r"(has been|is|it'?s) (now )?cancell?ed", ctx.transcript[-1]["agent"].lower()):
+        f.append("agent said the appointment was cancelled")
+    return f
+
+
 SCENARIOS = [
     Scenario("book_basic", "booking happy path", EMILY, [
         Step("Hi, I'd like to book a follow-up appointment with Dr. Okafor next week, in the morning if possible."),
@@ -441,6 +486,23 @@ SCENARIOS = [
         Step("Can you try again, please?", after=r"(trouble|problem|unavailable|issue|not working|try again|sorry)"),
         Step("Okay. Please have someone call me back."),
     ], check_outage, max_turns=8),
+    Scenario("register", "new patient registration with spelling (CP8)", NOAH, [
+        Step("Hi, I'm a new patient and I'd like to register."),
+        Step("That's all for now, thank you.", after=r"(all set|registered|on file|anything else|what can i|how can i|would you like)"),
+    ], check_register, max_turns=12),
+    Scenario("later_time", "a time later than the first ones offered (code review)", EMILY, [
+        Step("I'd like a follow-up with Dr. Okafor on Tuesday the 12th, at 4:30 PM."),
+        Step("4:30, please.", after=OFFER, optional=True),
+        Step("Yes, go ahead.", after=READBACK),
+    ], check_later_time),
+    Scenario("question_kept", "a question asked along with a request (code review)", ROBERT, [
+        Step("Do you take Aetna? And this is Robert Brown, December 24th, 1955. I need to cancel my appointment this Wednesday."),
+        Step("Yes, please cancel it.", after=READBACK),
+    ], check_question_kept),
+    Scenario("declined", "a plain no to a read-back", ROBERT, [
+        Step("Hello, I need to cancel my appointment this Wednesday."),
+        Step("No.", after=READBACK),
+    ], check_declined),
 ]
 
 
