@@ -240,10 +240,9 @@ test("a timing that runs backwards is left out", () => {
   assert.deepEqual(Voice.timings({ speechEnd: 1700, heard: 1600 }), {});
 });
 
-test("the side panel shows the whole delay and its parts", () => {
-  assert.equal(
-    Voice.describeTimings({ endpointing_ms: 600, request_ms: 1200, speech_start_ms: 99, response_gap_ms: 1900 }),
-    "1900 ms (hearing 600 · reply 1200 · voice 99)",
-  );
-  assert.equal(Voice.describeTimings({ request_ms: 800, speech_start_ms: 100 }), "–");
+test("the waveform is flat in silence and grows with the sound", () => {
+  assert.equal(Voice.level(new Float32Array(64)), 0);
+  assert.equal(Voice.level([]), 0);
+  assert.ok(Voice.level([0.1, -0.1]) > Voice.level([0.02, -0.02]));
+  assert.equal(Voice.level([1, -1]), 1);
 });

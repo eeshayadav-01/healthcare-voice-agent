@@ -266,6 +266,7 @@ def create_web_app(
     @app.get("/api/config")
     def config() -> dict:
         return {"mode": probe.mode, "model": probe.model, "faults_enabled": settings.enable_fault_injection,
+                "reset_enabled": settings.enable_admin,
                 "voice": deepgram is not None,
                 "clinic_today": clinic_today(clock).isoformat()}
 
@@ -422,7 +423,8 @@ def create_web_app(
     def summary_of(s: Session) -> dict:
         # A turn cut off by hanging up still finishes the step it is on, which may change something.
         hearing = sum(listener.audio_bytes for listener in s.hearing) / BYTES_PER_S
-        return {**s.trace.summary(s.engine.state, hearing), "turn_in_progress": s.lock.locked()}
+        return {**s.trace.summary(s.engine.state, hearing), "verified_as": s.engine.state.verified_first_name,
+                "turn_in_progress": s.lock.locked()}
 
     @app.get("/api/sessions/{session_id}/summary")
     async def summary(session_id: str) -> dict:

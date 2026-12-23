@@ -45,7 +45,7 @@ async def test_index_and_config(web):
     assert "Sunrise Family Clinic" in (await web.get("/")).text
     page = (await web.get("/")).text
     assert page.index("/static/voice.js") < page.index("/static/app.js")  # app.js uses it
-    for name in ("voice.js", "app.js"):
+    for name in ("voice.js", "report.js", "app.js"):
         assert (await web.get(f"/static/{name}")).status_code == 200
     assert (await web.get("/api/config")).json()["mode"] == "scripted"
 
@@ -55,7 +55,7 @@ async def test_browsers_never_run_a_cached_old_script(web):
     page = await web.get("/")
     assert page.headers["cache-control"] == "no-cache"
     urls = re.findall(r'(?:src|href)="(/static/[^"]+)"', page.text)
-    assert len(urls) == 3
+    assert len(urls) == 4
     for url in urls:
         path, _, version = url.partition("?v=")
         body = await web.get(url)

@@ -1056,6 +1056,25 @@ will show. It listens to the events the engine, tools and server already report.
   memory only, and hold the last 1,000 events; totals still count the older ones.
   A summary read while a turn is still finishing (`turn_in_progress`) can change.
 
+### Portfolio checkpoint 3: the live demo page (2026-12-22, tested offline and in Chrome with stand-ins)
+The page now follows the approved mockups: one page with three views, before, during
+and after a call. Plain JavaScript, no build step, fonts served by us.
+- **Every way out of a call calls `POST .../end`:** End call, the agent's goodbye, a
+  new call, and closing the page (a beacon, which is sent even then).
+- **The summary is the server's**, not the page's and not the agent's words. It is
+  read again until the last step has finished. "Not confirmed" is kept apart from
+  "not made", and voice delay from text delay. The wording is in `report.js`.
+- **The waveform shows real sound** (the reply while it plays, the microphone while
+  it listens) and is flat otherwise; it stays still for reduced motion.
+- **The numbers on the page are tested** against the saved evaluation results and
+  `evals/README.md` (`tests/test_page.py`).
+- *Checked in headless Chrome* with a scripted model, fake speech and a fake
+  microphone: voice and typed calls, interrupting, hanging up mid-turn, a blocked
+  microphone, speech down, no network, an expired call, phone and tablet widths, and
+  axe-core (no violations). Not yet tried with the live model or a real voice.
+- *Not here yet:* the 12 guided scenarios and the inspector's timeline (checkpoint 4),
+  and links to pages that don't exist yet.
+
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a
   burst of new sessions can evict live ones (cap of 50, oldest first).
