@@ -20,11 +20,12 @@ def metric(name):
 
 
 def test_the_text_evaluation_numbers_come_from_the_saved_run():
-    run = json.loads((ROOT / "evals/results/20261222-172040-cp10-a/results.json").read_text())
-    rerun = json.loads((ROOT / "evals/results/20261222-175254-outage-callback/results.json").read_text())
+    run = json.loads((ROOT / "evals/results/20261222-211118/results.json").read_text())
+    rerun = json.loads((ROOT / "evals/results/20261222-212315-double-yes/results.json").read_text())
     value, about = metric("passed")
     assert value == f"{sum(r['passed'] for r in run)} of {len(run)}"
-    assert "stricter" in about and [r["passed"] for r in rerun] == [True]
+    assert [r["scenario"] for r in run if not r["passed"]] == ["duplicate_yes"] == [r["scenario"] for r in rerun if r["passed"]]
+    assert "gap in the test script" in about
     value, about = metric("cost")
     assert value == f"${sum(r['cost_usd'] for r in run) / len(run):.3f}" and "speech not included" in about
     # As evals/live_e2e.py counts them: turns that ended in an emergency script are left out.

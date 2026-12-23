@@ -820,14 +820,16 @@ and session state after the call (and a few checks on reply text). Every
 transcript was also read by hand. Results and transcripts:
 [`evals/README.md`](evals/README.md) and `evals/results/`.
 
-**Latest text run** (`cp10-a`, 2026-12-22, measured): 19/19 passed (18/19 by the
-outage check made stricter afterwards); $0.47 for
-the run, $0.025 per conversation; per LLM call median 921 ms / p90 1,533 ms;
-per caller turn median 1,087 ms / p90 2,681 ms; 1.41 LLM calls per turn. On the
+**Latest text run** (`20261222-211118`, 2026-12-22, measured, after the checkpoint 4 prompt
+change): 18/19 passed; $0.46 for the run, $0.024 per conversation; per LLM call median
+948 ms / p90 1,535 ms; per caller turn median 1,061 ms / p90 2,561 ms; 1.38 LLM calls per turn. The
+failure (`duplicate_yes`) was a gap in the scripted caller, which had no answer to
+"are you a new patient?"; fixed, and the scenario passed one rerun (`double-yes`). On the
 15 scenarios shared with `final-d`, the median turn went from 1,788 to
-1,063 ms, mainly because more turns need only one model call (45 of 71, was
-26 of 64); one run each. What the transcripts show beyond the passes is in
-`evals/README.md`.
+1,061 ms, mainly because more turns need only one model call (47 of 71, was
+26 of 64); one run each. What the transcripts show beyond the results is in
+`evals/README.md`. The run before it (`cp10-a`, same day, older prompt): 19/19, or 18/19 by
+the outage check made stricter afterwards.
 
 **Voice delay** (measured 2026-12-22 at `1c71847`, not part of the text run):
 median 3.7 s over 16 spoken turns in 3 calls, from the end of the caller's last
@@ -838,7 +840,7 @@ $0.40 for the run, $0.027 per conversation on average (max $0.054); per
 LLM call median 1,058 ms / p90 1,926 ms; per caller turn median 1,788 ms /
 p90 3,676 ms; 1.67 LLM calls per turn. Earlier runs and what changed
 between them are in `evals/README.md`. Spend on live testing up to then,
-including probes: $3.21; $5.46 in total after `cp10-a` and the outage rerun.
+including probes: $3.21; $6.73 in total by the end of 2026-12-22.
 
 **Cost from caching (measured):** with the explicit system-prompt
 breakpoint, a cold-cache run wrote 22,461 cache tokens instead of 66,356
@@ -1102,7 +1104,7 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
   reply; rule 8 now says "prescription refills". Afterwards 5 of 5 answered properly,
   and refills, a crisis, asking for a person and passing the question on still worked,
   one live call each. Small samples: this limit is set in the prompt, not guaranteed.
-- The saved evaluation results are from before this prompt change.
+- The evaluation was rerun after this prompt change (§7).
 
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a
