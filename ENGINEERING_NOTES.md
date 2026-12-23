@@ -368,6 +368,19 @@ slot was taken. Now:
   say yes, and the original key is reused, so a late first commit could
   only replay.
 
+**No callback offers during an outage** (2026-12-22; the wording was run live once,
+the check before a handoff is tested offline only). Handoffs are
+saved in the same backend, but the app offered them, and asked what they were
+about, without checking. `transfer_to_staff` now first asks the backend's
+`/health` (2 s at most) and otherwise returns "could not be recorded"; if the reply
+to a handoff is lost, the model is told it may or may not have been saved. Every
+backend failure also tells the model not to offer staff, because it did so in
+its own words too. *Trade-off:* if only one endpoint fails, the agent won't
+suggest staff, though a caller who asks still gets the handoff. *Known limits:*
+`/health` doesn't touch the database, so with a broken database the agent can still
+offer a handoff and must then say it wasn't saved; and `lookup_faq`, which needs no
+backend, resets the outage count and suggests staff when it finds no answer.
+
 **Review finding 7** (the client's 5 s timeout did nothing in-process):
 httpx applies its timeouts in its network layer, which `ASGITransport`
 bypasses; checked with httpx 0.29.0 (a 0.1 s timeout let a 1 s request
@@ -584,7 +597,7 @@ differ:
   backstop, a plain "no" that stands for 1 s counts anyway. A "yes" does not,
   because it can commit a change.
 
-### Pre-merge code review (2026-12-22, implemented and tested; prompt and tool changes not yet run live)
+### Pre-merge code review (2026-12-22, implemented, tested and run live as text in `cp10-a`)
 
 A review of the whole branch reported 16 problems; all 16 were confirmed and
 fixed. Regression tests are in `tests/test_review_fixes.py`, except the page
@@ -795,10 +808,10 @@ needed a second `find_slots` took 6.1 s (CP9 latency work).
 
 ---
 
-## 7. Live evaluation (CP4, measured)
+## 7. Live evaluation (CP4 and CP10, measured)
 
-`evals/live_e2e.py` drives the real engine and the real model through 15
-scenarios. Each scenario gets a fresh database seeded for Monday
+`evals/live_e2e.py` drives the real engine and the real model, as text, through
+19 scenarios (15 until CP10). Each scenario gets a fresh database seeded for Monday
 2027-01-04 and a fixed clock, so the model always sees the same "today"
 and schedule. The caller is a deterministic script (not an LLM): it says
 its lines in order, and while waiting for a cue it answers identity
@@ -807,12 +820,25 @@ and session state after the call (and a few checks on reply text). Every
 transcript was also read by hand. Results and transcripts:
 [`evals/README.md`](evals/README.md) and `evals/results/`.
 
-**Result on the committed code** (run `final-d`, measured): 15/15 passed;
+**Latest text run** (`cp10-a`, 2026-12-22, measured): 19/19 passed (18/19 by the
+outage check made stricter afterwards); $0.47 for
+the run, $0.025 per conversation; per LLM call median 921 ms / p90 1,533 ms;
+per caller turn median 1,087 ms / p90 2,681 ms; 1.41 LLM calls per turn. On the
+15 scenarios shared with `final-d`, the median turn went from 1,788 to
+1,063 ms, mainly because more turns need only one model call (45 of 71, was
+26 of 64); one run each. What the transcripts show beyond the passes is in
+`evals/README.md`.
+
+**Voice delay** (measured 2026-12-22 at `1c71847`, not part of the text run):
+median 3.7 s over 16 spoken turns in 3 calls, from the end of the caller's last
+word to the first sound. `evals/voice_latency.py` recomputes it.
+
+**First evaluation** (run `final-d`, 2026-12-14, measured): 15/15 passed;
 $0.40 for the run, $0.027 per conversation on average (max $0.054); per
 LLM call median 1,058 ms / p90 1,926 ms; per caller turn median 1,788 ms /
 p90 3,676 ms; 1.67 LLM calls per turn. Earlier runs and what changed
-between them are in `evals/README.md`. Total spend on live testing,
-including probes: $3.21.
+between them are in `evals/README.md`. Spend on live testing up to then,
+including probes: $3.21; $5.46 in total after `cp10-a` and the outage rerun.
 
 **Cost from caching (measured):** with the explicit system-prompt
 breakpoint, a cold-cache run wrote 22,461 cache tokens instead of 66,356
@@ -890,10 +916,9 @@ integrity.
   still be taken for the caller.
 - **Not a phone system.** Browser voice only, tested in Chrome, no
   telephony, no VAD barge-in.
-  End-to-end voice latency has not been measured yet (the page records it
-  since CP9); the numbers in §7 are
-  text-in to text-out inside the engine.
-- **Live evaluation is small.** 15 scripted scenarios, a handful of runs,
+  The voice delay was measured on 16 turns by one speaker (§7); the other
+  latency numbers in §7 are text-in to text-out inside the engine.
+- **Live evaluation is small.** 19 scripted text scenarios, a handful of runs,
   one model and effort setting, one fixed date. Pass rates are not
   statistically meaningful; the scripted caller is far more cooperative
   and predictable than real callers; speech-recognition errors are
@@ -919,8 +944,8 @@ integrity.
   treats the two names as confusable in both directions, by design; real
   STT confusion makes that the safer default.
 - **The handoff queue lives in the same backend.** During an outage, the
-  agent cannot record a callback request and says so; a real system would
-  queue handoffs independently.
+  agent cannot record a callback request, so it doesn't offer one and says so if
+  asked; a real system would queue handoffs independently.
 - **Medical-advice refusal is prompt-level** and was tested with a small
   number of phrasings.
 - **SQLite + WAL** is fine for a single-host demo, not for multi-instance
@@ -978,8 +1003,7 @@ recognition no longer apply; the rest waits for the owner's voice retest.)*
   `client_timing` log line says `interim` (the text the old code dropped) or
   `empty` with `speech_detected` (Chrome heard speech and gave no words,
   which this fix can't recover).
-- **End-to-end timings.** Nothing about endpointing changes before those
-  numbers exist.
+- **End-to-end timings.** Measured on 2026-12-22 (§7).
 - **Registration by voice:** whether spelling now takes fewer turns.
 - **Prompt changes not yet run live:** one name at a time, short confirmations, a bare "no" to
   "which one?", never "I'll see you". Handoff latency after CP9 is not
@@ -993,18 +1017,19 @@ recognition no longer apply; the rest waits for the owner's voice retest.)*
   found" doesn't repeat why.
 
 ### CP10: final evaluation
-Full live eval (`evals/live_e2e.py`) and a manual retest in Chrome; compare
-latency, cost, safety and usability against the local `v1-baseline` tag.
+The live text run and the voice delay are done (§7). Left: a manual retest in
+Chrome of the code after the review fixes. Found while reading the transcripts:
+during an outage the agent offered a callback it couldn't record (fixed, see §4
+and the live rerun `outage-callback`); after a failed verification it asks for
+the date of birth again (not fixed).
 
 ### Still open from the PR #1 review
-- Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`; the
-  `/delivered` and `/interrupted` endpoints are sync handlers that don't take
-  the session's lock, so they can run during a turn (`mark_presented` only
-  accepts the current turn's proposal, which limits the effect). The session
-  cap (50, evicting the oldest) exists, but a burst of new sessions can
-  evict live ones.
-- Nits: the future-DOB check uses `date.today()` instead of the clinic
-  clock; `find_slots` allows a 32-day range against the "31 days" in its
-  description; `evals/README.md` reports `full1` as 6/15 where the results
-  show 8/15.
+- Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a
+  burst of new sessions can evict live ones (cap of 50, oldest first).
+- Fixed on 2026-12-22: `/delivered` and `/interrupted` now run on the event loop
+  instead of in worker threads, so they can't run in parallel with a turn's
+  code (they can still arrive between its steps; `mark_presented` accepts only
+  the current turn's proposal); the future-DOB check uses the clinic clock; a
+  slot search covers at most 31 days, both ends included; `full1` is reported as
+  8/15.
 - No LICENSE file.

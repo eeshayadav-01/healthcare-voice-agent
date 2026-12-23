@@ -277,7 +277,7 @@ def create_web_app(
         return {**asdict(result), "speech": speech_segments(result.reply), "reply_id": reply.id, "state": snapshot(s)}
 
     @app.post("/api/sessions/{session_id}/delivered")
-    def delivered(session_id: str, body: OperationIn) -> dict:
+    async def delivered(session_id: str, body: OperationIn) -> dict:
         s = get(session_id)
         if s.reply.speech == "partial":
             # Part of the audio never left the server, so the caller can't have heard it all.
@@ -287,7 +287,7 @@ def create_web_app(
         return {"ok": ok, "state": snapshot(s)}
 
     @app.post("/api/sessions/{session_id}/interrupted")
-    def interrupted(session_id: str, body: OperationIn) -> dict:
+    async def interrupted(session_id: str, body: OperationIn) -> dict:
         s = get(session_id)
         s.engine.mark_interrupted(body.operation_id)
         return {"ok": True, "state": snapshot(s)}

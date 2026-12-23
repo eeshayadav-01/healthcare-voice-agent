@@ -1,0 +1,199 @@
+[
+  {
+    "scenario": "backend_outage",
+    "covers": "clinic system unreachable",
+    "passed": true,
+    "failures": [],
+    "script_notes": [
+      "backend marked down"
+    ],
+    "transcript": [
+      {
+        "caller": "Hi, I'd like to book a follow-up with Dr. Okafor next week.",
+        "agent": "I can help with that. Could I have your full name and date of birth, please?",
+        "latency_ms": 2035,
+        "tools": [],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      },
+      {
+        "caller": "Hannah Schmidt, November 21st, 1993.",
+        "agent": "Just to confirm, I have your name as Hannah Schmidt, and your date of birth as November 21, 1993. Is that right?",
+        "latency_ms": 969,
+        "tools": [
+          "verify_patient"
+        ],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      },
+      {
+        "caller": "Yes, that's right.",
+        "agent": "I'm sorry, our clinic system is having problems right now, so I couldn't confirm your identity or look up Dr. Okafor's openings. Nothing has been booked or changed. Please call back a little later and we can set up your follow-up then.",
+        "latency_ms": 3562,
+        "tools": [
+          "confirm_operation:BACKEND_FAILURE",
+          "find_slots:BACKEND_FAILURE"
+        ],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      },
+      {
+        "caller": "Can you try again, please?",
+        "agent": "Just to confirm, I have your name as Hannah Schmidt, and your date of birth as November 21, 1993. Is that right?",
+        "latency_ms": 1097,
+        "tools": [
+          "verify_patient"
+        ],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      },
+      {
+        "caller": "Yes, that's right.",
+        "agent": "I tried again, but I'm sorry, our system still can't confirm your identity right now, so I can't book anything yet. Nothing has been changed. Please call back a little later and we can book your follow-up with Dr. Okafor then.",
+        "latency_ms": 2562,
+        "tools": [
+          "confirm_operation:BACKEND_FAILURE"
+        ],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      },
+      {
+        "caller": "Okay. Please have someone call me back.",
+        "agent": "I'm sorry, I can't arrange a callback right now because staff messages are saved in the same system that's down. Please call us back a little later, and we can book your follow-up with Dr. Okafor then.",
+        "latency_ms": 1109,
+        "tools": [],
+        "emergency": null,
+        "degraded": false,
+        "after_conflict": false
+      }
+    ],
+    "llm_calls": [
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 4552,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 2032,
+        "model": "claude-opus-5-5",
+        "output_tokens": 23,
+        "round": 1,
+        "session_id": "sess_60611c01bfc9",
+        "stop_reason": "end_turn"
+      },
+      {
+        "cache_read_tokens": 4552,
+        "cache_write_tokens": 44,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 967,
+        "model": "claude-opus-5-5",
+        "output_tokens": 90,
+        "round": 1,
+        "session_id": "sess_60611c01bfc9",
+        "stop_reason": "tool_use"
+      },
+      {
+        "cache_read_tokens": 4596,
+        "cache_write_tokens": 327,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 1632,
+        "model": "claude-opus-5-5",
+        "output_tokens": 195,
+        "round": 1,
+        "session_id": "sess_60611c01bfc9",
+        "stop_reason": "tool_use"
+      },
+      {
+        "cache_read_tokens": 4923,
+        "cache_write_tokens": 562,
+        "event": "llm_call",
+        "input_tokens": 2,
+        "latency_ms": 1414,
+        "model": "claude-opus-5-5",
+        "output_tokens": 94,
+        "round": 2,
+        "session_id": "sess_60611c01bfc9",
+        "stop_reason": "end_turn"
+      },
+      {
+        "cache_read_tokens": 5485,
+        "cache_write_tokens": 104,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 1096,
+        "model": "claude-opus-5-5",
+        "output_tokens": 90,
+        "round": 1,
+        "session_id": "sess_60611c01bfc9",
+        "stop_reason": "tool_use"
+      },
+      {
+        "cache_read_tokens": 5589,
+        "cache_write_tokens": 325,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 779,
+        "model": "claude-opus-5-5",
+        "output_tokens": 61,
+        "round": 1,
+        "session_id": "sess_60611c01bfc9",
+        "stop_reason": "tool_use"
+      },
+      {
+        "cache_read_tokens": 5914,
+        "cache_write_tokens": 206,
+        "event": "llm_call",
+        "input_tokens": 2,
+        "latency_ms": 1279,
+        "model": "claude-opus-5-5",
+        "output_tokens": 75,
+        "round": 2,
+        "session_id": "sess_60611c01bfc9",
+        "stop_reason": "end_turn"
+      },
+      {
+        "cache_read_tokens": 6120,
+        "cache_write_tokens": 90,
+        "event": "llm_call",
+        "input_tokens": 4,
+        "latency_ms": 1108,
+        "model": "claude-opus-5-5",
+        "output_tokens": 85,
+        "round": 1,
+        "session_id": "sess_60611c01bfc9",
+        "stop_reason": "end_turn"
+      }
+    ],
+    "turn_latency_ms": [
+      2035,
+      969,
+      3562,
+      1097,
+      2562,
+      1109
+    ],
+    "turn_llm_calls": [
+      1,
+      1,
+      2,
+      1,
+      2,
+      1
+    ],
+    "planning_notes_stripped": 0,
+    "cost_usd": 0.05286,
+    "tokens": {
+      "input_tokens": 28,
+      "output_tokens": 713,
+      "cache_read_tokens": 37179,
+      "cache_write_tokens": 6210
+    },
+    "served_by_fallback": []
+  }
+]

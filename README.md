@@ -19,8 +19,9 @@ immediate 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 644, no API key and no network (`uv run pytest`) |
-| Live end-to-end scenarios | 15 against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
+| Deterministic tests | 751, no API key and no network (`uv run pytest`) |
+| Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
+| Live voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
 
 ## Architecture
@@ -160,8 +161,8 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 644 deterministic tests, no API calls
-uv run python evals/live_e2e.py        # 15 live scenarios (costs money; logs spend)
+uv run pytest                          # 751 deterministic tests, no API calls
+uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; logs spend)
 ```
 
 The deterministic suite covers the backend (including concurrent double-
@@ -176,24 +177,29 @@ The live suite drives the real model through booking, rescheduling,
 cancelling, the two Maria Garcias, Catherine/Katherine, Patel/Patil, a slot
 taken mid-confirmation, a mid-flow correction, a duplicate yes, a medical
 emergency, crisis messages (one caught by keywords, one only by the model),
-medication questions, a request for a person, and a backend outage.
+medication questions, a request for a person, a backend outage, registration,
+a later time than the first ones offered, a question asked along with a
+request, and a declined read-back.
 
-Latest live run on the committed code (measured; details and every
-transcript in [evals/README.md](evals/README.md)):
+Latest live text run, 2026-12-22 (measured; details and every transcript in
+[evals/README.md](evals/README.md)):
 
 | | |
 |---|---|
-| Scenarios passed | 15/15 |
-| Cost | $0.40 per run, $0.027 per conversation on average |
-| Latency per caller turn (engine, text in to text out) | median 1.8 s, p90 3.7 s |
-| Latency per model call | median 1.06 s, p90 1.9 s |
+| Scenarios passed | 19/19 by that day's checks; 18/19 by today's stricter outage check (since fixed, passed one rerun) |
+| Cost | $0.47 per run, $0.025 per conversation on average |
+| Latency per caller turn (engine, text in to text out) | median 1.1 s, p90 2.7 s |
+| Latency per model call | median 0.9 s, p90 1.5 s |
 
-Live testing found four problems the scripted tests could not, each now
+Voice is slower, because it adds hearing the caller, waiting in case they go on,
+and speaking: median 3.7 s over 16 spoken turns in 3 calls, by one speaker.
+
+The first live evaluation (Dec 14) found four problems the scripted tests could not, each now
 fixed with a regression test: the agent offered to book after a 911
 escalation, outage turns took over 10 s, crisis paraphrases relied on the
 model alone, and low-effort planning notes ("Need identity first.") were
 occasionally spoken aloud ([ENGINEERING_NOTES §6](ENGINEERING_NOTES.md)).
-This is a small evaluation (15 scripted scenarios, a few runs), not a
+This is a small evaluation (19 scripted scenarios, a few runs), not a
 reliability claim.
 
 ## Configuration
@@ -222,9 +228,9 @@ The full list is in [ENGINEERING_NOTES.md §9](ENGINEERING_NOTES.md). The main o
 - Simulated identity check (name + DOB), not authentication.
 - Browser voice only, half-duplex, no telephony. A turn is held for about a
   second in case the caller goes on (3 s in the middle of a phone number or a
-  spelling), which adds to the delay. End-to-end voice latency with the live
-  model is recorded by the page but not yet measured.
-- Small live evaluation: 15 scripted scenarios with a cooperative scripted
+  spelling), which adds to the delay. The voice delay was measured on 16 turns by one
+  speaker only.
+- Small live evaluation: 19 scripted text scenarios with a cooperative scripted
   caller, a few runs, and one model/effort setting.
 - Emergency detection is keyword-based with the model as backstop (it can
   report what the keywords miss, and it can also be wrong).

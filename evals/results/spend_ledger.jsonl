@@ -19,3 +19,5 @@
 {"run": "manual-voice-2026-12-16-cp9", "cost_usd": 0.0684, "scenarios": 0, "note": "Voice call by the project owner in Chrome after CP9 (cached pre-CP9 page), 1 call / 16 model calls; cost from logged llm_call tokens"}
 {"run": "manual-voice-2026-12-22-cp9", "cost_usd": 0.1245, "scenarios": 0, "note": "Voice calls by the project owner in Chrome after the CP9 follow-up, 3 calls / 32 model calls; cost from logged llm_call tokens"}
 {"run": "manual-voice-2026-12-22-deepgram", "cost_usd": 0.0776, "scenarios": 0, "note": "Voice calls by the project owner in Chrome after the Deepgram switch, 3 calls / 19 model calls; cost from logged llm_call tokens"}
+{"run": "20261222-172040-cp10-a", "cost_usd": 0.47093, "scenarios": 19}
+{"run": "20261222-175254-outage-callback", "cost_usd": 0.05286, "scenarios": 1}

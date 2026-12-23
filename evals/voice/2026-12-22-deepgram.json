@@ -1,0 +1,32 @@
+{
+  "date": "2026-12-22",
+  "commit": "1c71847",
+  "model": "claude-opus-5-5",
+  "speech": "Deepgram Flux and Aura-2 (aura-2-thalia-en)",
+  "setup": "Live voice calls by the project owner in Chrome, server on the same machine",
+  "source": "client_timing lines of the local server log, extracted with evals/voice_latency.py",
+  "fields": {
+    "endpointing_ms": "end of the caller's last word to the finished text, including the deliberate hold (turns.py)",
+    "request_ms": "text sent to reply received",
+    "speech_start_ms": "voice requested to first sound",
+    "response_gap_ms": "voice delay: end of the last word to the first sound"
+  },
+  "turns": [
+    {"call": 1, "endpointing_ms": 1280, "request_ms": 2226, "speech_start_ms": 423, "response_gap_ms": 3933},
+    {"call": 1, "endpointing_ms": 1360, "request_ms": 2665, "speech_start_ms": 260, "response_gap_ms": 4286},
+    {"call": 1, "endpointing_ms": 1280, "request_ms": 2601, "speech_start_ms": 247, "response_gap_ms": 4129},
+    {"call": 1, "endpointing_ms": 1920, "request_ms": 1591, "speech_start_ms": 201, "response_gap_ms": 3714},
+    {"call": 1, "endpointing_ms": 1440, "request_ms": 1566, "speech_start_ms": 448, "response_gap_ms": 3456},
+    {"call": 1, "endpointing_ms": 880, "request_ms": 1865, "speech_start_ms": 420, "response_gap_ms": 3167},
+    {"call": 1, "endpointing_ms": 1120, "request_ms": 2021, "speech_start_ms": 365, "response_gap_ms": 3507},
+    {"call": 2, "endpointing_ms": 1760, "request_ms": 1456, "speech_start_ms": 348, "response_gap_ms": 3565},
+    {"call": 2, "endpointing_ms": 1120, "request_ms": 1457, "speech_start_ms": 417, "response_gap_ms": 2995},
+    {"call": 2, "endpointing_ms": 3120, "request_ms": 1239, "speech_start_ms": 271, "response_gap_ms": 4631},
+    {"call": 2, "endpointing_ms": 1200, "request_ms": 1348, "speech_start_ms": 376, "response_gap_ms": 2925},
+    {"call": 2, "endpointing_ms": 3040, "request_ms": 2364, "speech_start_ms": 244, "response_gap_ms": 5649},
+    {"call": 2, "endpointing_ms": 240, "request_ms": 2251, "speech_start_ms": 1191, "response_gap_ms": 3683},
+    {"call": 2, "endpointing_ms": 2000, "request_ms": 4271, "speech_start_ms": 625, "response_gap_ms": 6897},
+    {"call": 3, "endpointing_ms": 1200, "request_ms": 1795, "speech_start_ms": 487, "response_gap_ms": 3483},
+    {"call": 3, "endpointing_ms": 1200, "request_ms": 2123, "speech_start_ms": 1417, "response_gap_ms": 4741}
+  ]
+}

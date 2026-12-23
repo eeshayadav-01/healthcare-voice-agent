@@ -25,6 +25,8 @@ import httpx
 import pytest
 
 from clinic_agent.tools.client import ClinicClient
+from clinic_agent.tools.executor import NO_STAFF_MESSAGES, OUTAGE_STEP
+from clinic_agent.web.server import FaultSwitch
 
 from .conftest import JAMES, FaultyTransport, booked_count, confirm, free_slot_ids, make_executor, verify
 from .test_engine import assert_history_valid, make_engine, pending_id, propose
@@ -228,6 +230,113 @@ async def test_handoff_summary_names_the_unresolved_operation(app, faq, clock, s
     summary = json.loads(conn.execute("SELECT summary_json FROM handoffs").fetchone()[0])
     assert summary["unresolved_operation"] == {"kind": "book", "outcome_unknown": True,
                                                "slot_id": slot, "appointment_id": None}
+
+
+# ------------------------------------- no callback offers during an outage
+# Staff messages are saved in the clinic system too. In live run cp10-a the
+# agent offered a callback while it was down, which it could not have saved.
+
+CALLBACK = {"reason": "caller_requested", "caller_intent": "book", "outstanding_issue": "clinic system down"}
+
+
+def _down(app, faq, clock, mode="down"):
+    switch = FaultSwitch(asgi(app))
+    switch.down, switch.mode = True, mode
+    return make_executor(app, faq, clock, switch), switch
+
+
+def _handoffs(conn):
+    return conn.execute("SELECT COUNT(*) FROM handoffs").fetchone()[0]
+
+
+@pytest.mark.parametrize("asked, topic_given", [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize("mode", ["down", "lose_response"])
+async def test_no_handoff_is_offered_or_recorded_during_an_outage(app, faq, clock, conn, asked, topic_given, mode):
+    ex, _ = _down(app, faq, clock, mode)
+    ex.state.begin_turn(affirmed=False)
+    if asked:
+        ex.state.note_handoff_request(topic_given=topic_given)
+    result = await ex.execute("transfer_to_staff", CALLBACK)
+    assert code(result) == "BACKEND_FAILURE" and "could not be recorded" in result["error"]["message"]
+    assert ex.state.pending is None and not ex.state.transferred and ex.state.handoff_topic_asked_turn is None
+    assert _handoffs(conn) == 0
+
+
+async def test_the_check_before_a_handoff_is_quick_when_the_system_hangs(app, faq, clock, monkeypatch):
+    monkeypatch.setattr("clinic_agent.tools.client.HEALTH_TIMEOUT_S", 0.05)
+    ex, _ = _down(app, faq, clock, "slow")
+    started = time.perf_counter()
+    assert code(await ex.execute("transfer_to_staff", CALLBACK)) == "BACKEND_FAILURE"
+    assert time.perf_counter() - started < 1
+
+
+async def test_handoffs_work_again_after_the_outage(app, faq, clock, conn):
+    ex, switch = _down(app, faq, clock)
+    ex.state.begin_turn(affirmed=False)
+    ex.state.note_handoff_request(topic_given=False)
+    assert code(await ex.execute("transfer_to_staff", CALLBACK)) == "BACKEND_FAILURE"
+    switch.down = False
+    assert (await ex.execute("transfer_to_staff", CALLBACK))["status"] == "topic_needed"
+    ex.state.begin_turn(affirmed=False)
+    assert (await ex.execute("transfer_to_staff", CALLBACK))["status"] == "handoff_recorded"
+    assert _handoffs(conn) == 1
+
+
+async def test_an_outage_between_the_offer_and_the_yes_is_not_reported_as_saved(app, faq, clock, conn):
+    ex, switch = _down(app, faq, clock)
+    switch.down = False
+    ex.state.begin_turn(affirmed=False)
+    offer = await ex.execute("transfer_to_staff", CALLBACK)
+    switch.down = True
+    result = await confirm(ex, offer["operation_id"])
+    assert code(result) == "BACKEND_FAILURE" and "could not be recorded" in result["error"]["message"]
+    assert not ex.state.transferred and _handoffs(conn) == 0
+
+
+@pytest.mark.parametrize("mode, saved", [("before", 0), ("after", 1)])
+async def test_a_lost_reply_to_a_handoff_is_not_called_a_failure(app, faq, clock, conn, mode, saved):
+    ex = make_executor(app, faq, clock, FaultyTransport(asgi(app), "/handoffs", mode))
+    ex.state.begin_turn(affirmed=False)
+    ex.state.note_handoff_request()
+    message = (await ex.execute("transfer_to_staff", CALLBACK))["error"]["message"]
+    assert _handoffs(conn) == saved
+    assert ("Nothing was passed to staff" in message) is not (mode == "after")
+    assert ("may or may not have been saved" in message) is (mode == "after")
+
+
+async def test_a_lost_handoff_reply_after_another_failure_does_not_say_nothing_changed(app, faq, clock, conn):
+    ex = make_executor(app, faq, clock, FaultyTransport(asgi(app), "/handoffs", "after"))
+    ex.state.begin_turn(affirmed=False)
+    ex.state.note_handoff_request()
+    ex.state.record_failure(OUTAGE_STEP)  # an earlier tool had already failed
+    err = (await ex.execute("transfer_to_staff", CALLBACK))["error"]
+    assert _handoffs(conn) == 1 and ex.state.failures[OUTAGE_STEP] == 2
+    assert "may or may not have been saved" in err["message"]
+    assert "nothing was changed" not in err["message"].lower()
+
+
+async def test_a_failed_handoff_is_never_marked_retryable(app, faq, clock):
+    # It has no idempotency key: a second try could save it twice.
+    ex = make_executor(app, faq, clock, FaultyTransport(asgi(app), "/handoffs", "after"))
+    ex.state.begin_turn(affirmed=False)
+    ex.state.note_handoff_request()
+    assert (await ex.execute("transfer_to_staff", CALLBACK))["retryable"] is False
+
+
+async def test_every_outage_error_says_staff_cannot_be_offered(app, faq, clock):
+    ex, _ = _down(app, faq, clock)
+    for _ in range(2):  # the first failure and the repeated one
+        assert NO_STAFF_MESSAGES in (await verify(ex, JAMES))["error"]["message"]
+
+
+async def test_in_a_conversation_the_app_does_not_ask_for_a_topic_it_cannot_save(app, faq, clock, conn):
+    switch = FaultSwitch(asgi(app))
+    switch.down = True
+    honest = "I'm sorry, I can't take a message right now. Please call back during business hours."
+    engine, _ = make_engine(app, faq, clock, [[("transfer_to_staff", CALLBACK)], honest], switch)
+    res = await engine.handle("Okay. Please have someone call me back.")
+    assert res.reply == honest and not res.ended and _handoffs(conn) == 0
+
 
 
 async def test_operation_lookup_is_scoped_to_the_patient(http, service):
