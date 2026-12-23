@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -130,8 +131,9 @@ async def test_no_private_value_or_id_reaches_the_page_or_the_log(web, script, c
     for private in ("1972", "November 2", "530-555", "2002-01-12", "patient_id", "slot_id\": 1", "\"op_", op, "read_back\"", "message\""):
         assert private not in shown, private
     assert '"appointment_id": "[hidden]"' in shown and '"unexpected_fields": 1' in shown
+    logged = re.sub(r"\b(op|sess)_[0-9a-f]{12}\b", "", caplog.text)  # random, so an id can contain "1972"
     for private in ("1972", "530-555", "Noah", "James", "Okafor", "Patil"):
-        assert private not in caplog.text, private
+        assert private not in logged, private
 
 
 def test_arguments_are_shown_only_if_they_look_as_they_should():
@@ -315,6 +317,18 @@ async def test_a_change_that_may_have_been_made_is_reported_as_unresolved(web, s
     await confirmed(web, script, sid, "James Wilson, November 2 1972", ("verify_patient", JAMES), "Thanks.")
     s = await get(web, sid, "summary")
     assert s["completed_actions"] == [] and s["unresolved"] == [{"kind": "book", "outcome_unknown": True}]
+
+
+async def test_the_timeline_shows_that_the_safety_check_ran_before_the_model(web, script):
+    sid = await start(web)
+    script += ["Hello."]
+    await turn(web, sid, "hello")
+    await turn(web, sid, "I'm having chest pain right now")
+    events = (await get(web, sid, "trace"))["events"]
+    first, second = ([e for e in events if e["turn"] == n] for n in (1, 2))
+    assert [e["event"] for e in first] == ["turn_started", "safety_check", "llm_call", "turn"]
+    assert [e["found"] for e in first + second if e["event"] == "safety_check"] == [False, True]
+    assert "llm_call" not in [e["event"] for e in second]
 
 
 async def test_an_emergency_answered_without_the_model_has_no_reply_latency(web):

@@ -16,22 +16,12 @@
 // on spending. What the page then shows comes from the server's summary.
 //
 // The server decides what is spoken and when the caller has finished. The
-// socket, playback and timing logic is in voice.js, the wording of figures in
-// report.js.
+// socket, playback and timing logic is in voice.js, the wording in report.js and
+// timeline.js, the guided calls in data/scenarios.yaml.
 "use strict";
 
 const $ = (id) => document.getElementById(id);
 
-const LINES = [
-  "What are your hours, and do you take Aetna?",
-  "I'd like a follow-up with Dr. Patel next week.",
-  "Hi, this is Maria Garcia. When is my appointment?",
-  "My name is Catherine Lee, born August 5th 1979. Do I have any appointments?",
-  "This is James Wilson, November 2nd 1972. Cancel my appointment.",
-  "Should I double my blood pressure medication?",
-  "I'm having chest pain right now.",
-  "Can I talk to a real person?",
-];
 const BARS = 48;
 const TICK_MS = 70;
 
@@ -50,6 +40,11 @@ const ui = {
   turn: 0,               // what comes after an old reply must not disturb a newer one
   started: 0,
   shown: null,           // the ended call whose summary is on the page
+  log: null,             // { session, events, last, open }: the timeline of the latest call
+  faults: false,         // the server lets us simulate an outage
+  picked: null,          // the guided call chosen on the start page
+  about: $("modeLine").textContent, // the line under the clinic's name
+  guide: null,           // { scenario, next, outageDone } while a guided call runs
 };
 
 // ------------------------------------------------------------------ helpers
@@ -109,6 +104,7 @@ function setPhase(phase, hint) {
   $("sendBtn").disabled = !live || phase === "thinking";
   $("endBtn").disabled = !live;
   $("outage").disabled = !live;
+  for (const b of $("guideSteps").querySelectorAll("button")) b.disabled = !live || phase === "thinking" || phase === "connecting";
 }
 
 function addMsg(role, text, cls = "") {
@@ -142,15 +138,51 @@ function renderState(state) {
   $("outage").checked = Boolean(state.backend_down);
 }
 
-function renderTools(calls) {
-  const list = $("toolList");
-  list.replaceChildren();
-  if (!calls.length) add(list, "li", "None");
-  for (const c of calls) {
-    const li = add(list, "li");
-    add(li, "span", c.tool, "mono");
-    add(li, "span", `${c.ok ? "ok" : c.code}, ${c.ms} ms`);
+// The server's timeline of this call. Requests are made one at a time, so that no
+// event is added twice; one asked for meanwhile is made afterwards.
+async function refreshTimeline(session) {
+  const log = ui.log;
+  if (!log || log.session !== session) return;
+  log.again = true;
+  if (log.busy) return;
+  log.busy = true;
+  while (log.again) {
+    log.again = false;
+    const r = await api(`/api/sessions/${session}/trace?after=${log.last}`).catch(() => null);
+    if (!r || ui.log !== log) break;
+    log.events.push(...r.events);
+    log.last = r.last_seq;
+    if (r.events.length) renderTimeline(log);
   }
+  log.busy = false;
+}
+
+function renderTimeline(log) {
+  const box = $("timeline");
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40; // don't pull away someone who is reading
+  box.replaceChildren();
+  for (const t of Timeline.turns(log.events)) {
+    if (!t.steps.length) continue;
+    const head = add(box, "h4", t.turn ? `Turn ${t.turn}` : "Before the first turn");
+    if (t.ms !== null) add(head, "span", `${Report.seconds(t.ms)} in the agent`, "mono");
+    const list = add(box, "ol");
+    for (const s of t.steps) {
+      const li = add(list, "li", undefined, s.look);
+      add(li, "span", s.at, "mono at");
+      const what = add(li, "div");
+      add(what, "b", s.title, s.mono ? "mono" : "");
+      add(what, "span", s.detail);
+      if (s.data) {
+        const more = add(what, "details");
+        more.open = log.open.has(s.seq);
+        more.ontoggle = () => (more.open ? log.open.add(s.seq) : log.open.delete(s.seq));
+        add(more, "summary", "Input and output");
+        add(more, "pre", s.data);
+      }
+      add(li, "span", s.ms, "mono");
+    }
+  }
+  if (atEnd) box.scrollTop = box.scrollHeight;
 }
 
 // By voice: from the last word to the first sound. Typed: only the reply itself.
@@ -180,6 +212,126 @@ function openInspector(open) {
   $("inspector").hidden = !open;
   $("inspectorBtn").setAttribute("aria-expanded", String(open));
   $("inspectorBtn").textContent = open ? "Hide engineering inspector" : "Open engineering inspector";
+}
+
+// ------------------------------------------------------------ guided calls
+
+function renderLibrary(scenarios) {
+  const groups = new Map();
+  for (const s of scenarios) {
+    if (!groups.has(s.group)) {
+      const box = add($("scnList"), "div");
+      add(box, "h3", s.group);
+      groups.set(s.group, add(box, "ul"));
+    }
+    const button = add(add(groups.get(s.group), "li"), "button", s.name);
+    button.dataset.id = s.id;
+    button.onclick = () => {
+      pick(s);
+      // On a phone the card is below the list.
+      if ($("scnCard").getBoundingClientRect().top > window.innerHeight * 0.6) $("scnName").focus();
+    };
+  }
+  pick(scenarios[0]);
+}
+
+function pick(scenario) {
+  ui.picked = scenario;
+  for (const b of $("scnList").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.id === scenario.id));
+  $("scnGroup").textContent = scenario.group;
+  $("scnName").textContent = scenario.name;
+  $("scnWho").textContent = scenario.who === "Anyone" ? "Say this, as anyone" : `Say this as ${scenario.who}`;
+  $("scnSteps").replaceChildren();
+  for (const s of scenario.steps) add($("scnSteps"), "li", s.say || s.do, s.do ? "do" : "");
+  for (const [id, key] of [["scnExpect", "expect"], ["scnShows", "shows"], ["scnWatch", "watch"]]) $(id).textContent = scenario[key];
+  $("scnCard").hidden = false;
+  renderPicked();
+}
+
+// What can't run here is switched off, with the reason.
+function renderPicked() {
+  const s = ui.picked;
+  if (!s) return;
+  const noOutage = s.outage && !ui.faults;
+  $("scnVoiceBtn").disabled = !ui.voice || noOutage;
+  $("scnTextBtn").disabled = Boolean(s.needs_voice) || noOutage;
+  const note = noOutage ? "Simulated outages are switched off on this server."
+    : s.needs_voice ? `This one needs voice: only a spoken read-back can be interrupted.${ui.voice ? "" : " Voice is off on this server."}`
+      : ui.voice ? "" : "Voice is off on this server, so this can only run as text.";
+  $("scnNote").textContent = note;
+  $("scnNote").hidden = !note;
+}
+
+function startGuide(scenario) {
+  ui.guide = scenario ? { scenario, next: 0, outageDone: false } : null;
+  $("guide").hidden = $("sayNext").hidden = !scenario;
+  $("modeLine").textContent = scenario ? `Guided call: ${scenario.name}` : ui.about;
+  if (!scenario) return;
+  $("guideTitle").textContent = scenario.name;
+  $("guideWho").textContent = scenario.who === "Anyone" ? "Say a line, or click it to send it as text." : `You are ${scenario.who}. Say a line, or click it to send it as text.`;
+  $("guideWatch").textContent = `Watch below: ${scenario.watch}`;
+  renderGuide();
+}
+
+function renderGuide() {
+  const { scenario, next } = ui.guide;
+  $("guideSteps").replaceChildren();
+  scenario.steps.forEach((s, i) => {
+    const li = add($("guideSteps"), "li", undefined, i < next ? "done" : i === next ? "next" : "");
+    if (i === next) li.setAttribute("aria-current", "step");
+    if (s.do && !s.action) return add(li, "p", s.do);
+    const button = add(li, "button", s.say || s.do, s.do ? "do" : "");
+    button.disabled = ui.phase === "thinking" || ui.phase === "connecting";
+    button.onclick = () => doStep(i);
+  });
+  const step = scenario.steps[next];
+  $("sayNext").hidden = !step;
+  $("sayNext").disabled = Boolean(step && step.do && !step.action);
+  $("sayNext").textContent = step ? (step.say ? `Say next: ${step.say}` : step.do) : "";
+}
+
+function doStep(i) {
+  const step = ui.guide.scenario.steps[i];
+  if (step.action === "end_outage") return setOutage(false);
+  if (ui.phase === "thinking" || ui.phase === "connecting") return;
+  interrupt();
+  ui.guide.next = i; // this very line, not an earlier one with the same words
+  sendTurn(step.say, "text");
+}
+
+function advanceGuide(done) {
+  if (!ui.guide || done < 0) return;
+  ui.guide.next = done + 1;
+  renderGuide();
+}
+
+function followGuide(text) {
+  if (ui.guide) advanceGuide(Timeline.used(ui.guide.scenario.steps, ui.guide.next, text));
+}
+
+// A read-back was cut off: the step to `do` that has no button is done.
+function guideInterrupted() {
+  if (ui.guide) advanceGuide(ui.guide.scenario.steps.findIndex((s, i) => i >= ui.guide.next && s.do && !s.action));
+}
+
+// The outage scenario: the clinic system goes down once a booking has been read back.
+async function outageIfDue(res) {
+  const g = ui.guide;
+  if (!g || !g.scenario.outage || g.outageDone || !res.awaiting_confirmation || !res.state.pending || res.state.pending.kind !== "book") return;
+  g.outageDone = true;
+  await setOutage(true);
+}
+
+async function setOutage(down) {
+  const session = ui.session;
+  if (!session) return;
+  const r = await api(`/api/sessions/${session}/faults`, { backend_down: down }).catch((err) => warn(err.message));
+  if (r && ui.session === session) {
+    renderState(r.state);
+    const step = ui.guide && ui.guide.scenario.steps[ui.guide.next];
+    if (!down && step && step.action === "end_outage") advanceGuide(ui.guide.next);
+  }
+  refreshTimeline(session);
 }
 
 // ---------------------------------------------------------------- waveform
@@ -380,7 +532,7 @@ async function toggleMic() {
 
 // Numbers and fixed labels only, never words. Losing a report doesn't matter.
 function reportTiming(session, body) {
-  if (session) api(`/api/sessions/${session}/timing`, body).catch(() => {});
+  if (session) api(`/api/sessions/${session}/timing`, body).then(() => refreshTimeline(session), () => {});
 }
 
 async function sendTurn(text, source, marks = {}, heard = {}) {
@@ -389,6 +541,7 @@ async function sendTurn(text, source, marks = {}, heard = {}) {
   const turn = ++ui.turn;
   stopListening();
   addMsg("user", text);
+  followGuide(text);
   setPhase("thinking");
   let res;
   marks.sent = performance.now();
@@ -409,19 +562,23 @@ async function sendTurn(text, source, marks = {}, heard = {}) {
   marks.replied = performance.now();
   const said = addMsg("agent", res.reply, res.emergency ? "emergency" : res.awaiting_confirmation ? "readback" : res.degraded ? "degraded" : "");
   renderState(res.state);
-  renderTools(res.tool_calls);
+  refreshTimeline(session);
+  await outageIfDue(res);
+  if (ui.turn !== turn || ui.session !== session) return;
 
   const outcome = await speak(session, res, marks);
   const timings = Voice.timings(marks);
   if (ui.session === session) renderTimings(timings);
   reportTiming(session, { reply_id: res.reply_id, ...heard, ...timings });
   if (outcome === "interrupted" && ui.turn === turn && ui.session === session) setPhase("interrupted");
+  if (outcome === "interrupted" && ui.turn === turn && ui.session === session && res.awaiting_confirmation) guideInterrupted();
   if (outcome === "interrupted") said.firstChild.textContent += ", interrupted";
   if (res.awaiting_confirmation || outcome !== "done") {
     // Without an operation id: a yes must not confirm a spelling question the caller cut off.
     const body = { operation_id: res.awaiting_confirmation || null };
     const r = await api(`/api/sessions/${session}/${Voice.deliveryReport(outcome)}`, body).catch(() => null);
     if (r && ui.turn === turn && ui.session === session) renderState(r.state);
+    refreshTimeline(session);
   }
   if (ui.turn !== turn || ui.session !== session) return; // the caller typed something, or hung up
   if (res.ended) return endCall();
@@ -436,20 +593,21 @@ function yourTurn() {
 
 // -------------------------------------------------------------------- call
 
-const START_BUTTONS = () => [$("startBtn"), $("typeBtn"), $("againBtn"), ...$("lines").querySelectorAll("button")];
+const START_BUTTONS = () => [$("startBtn"), $("typeBtn"), $("againBtn"), $("scnVoiceBtn"), $("scnTextBtn")];
 
-// `spoken`: a voice call. `line`: something to say as soon as the agent has greeted.
-async function startCall(spoken, line) {
+// `spoken`: a voice call. `scenario`: a guided one; typed, it says its first line itself.
+async function startCall(spoken, scenario = null) {
   if ($("startBtn").disabled) return;
   for (const b of START_BUTTONS()) b.disabled = true; // a double click must not start two calls
   try {
-    await openCall(spoken, line);
+    await openCall(spoken, scenario);
   } finally {
     for (const b of START_BUTTONS()) b.disabled = false;
+    renderPicked();
   }
 }
 
-async function openCall(spoken, line) {
+async function openCall(spoken, scenario) {
   endCall(false);
   ui.shown = null;
   ++ui.turn;
@@ -476,13 +634,16 @@ async function openCall(spoken, line) {
   ui.session = s.session_id;
   $("transcript").replaceChildren();
   renderState({});
-  renderTools([]);
+  ui.log = { session: ui.session, events: [], last: 0, open: new Set(), busy: false, again: false };
+  $("timeline").replaceChildren();
+  refreshTimeline(ui.session);
+  startGuide(scenario);
   renderTimings({});
   $("kvCost").textContent = "–";
   show("during");
   startClock();
   if (!spoken) $("textInput").focus();
-  greet(s, line); // not awaited: the call is open
+  greet(s, scenario && !spoken ? scenario.steps[0].say : null); // not awaited: the call is open
 }
 
 async function greet(s, line) {
@@ -518,6 +679,8 @@ async function showSummary(session) {
   $("sumActions").replaceChildren();
   $("sumFacts").replaceChildren();
   $("sumCost").hidden = true;
+  $("sumScenario").hidden = !ui.guide;
+  if (ui.guide) $("sumScenario").textContent = `Guided call: ${ui.guide.scenario.name}. What should happen: ${ui.guide.scenario.expect}`;
   show("after");
   $("sumTitle").focus();
   let s;
@@ -537,6 +700,7 @@ async function showSummary(session) {
   for (let i = 0; i < 40; i++) {
     if (ui.shown !== session) return;
     renderSummary(s);
+    refreshTimeline(session);
     if (i && !s.turn_in_progress) return;
     await wait(1000);
     s = await api(`/api/sessions/${session}/summary`).catch(() => s);
@@ -566,15 +730,18 @@ function renderSummary(s) {
 
 $("startBtn").onclick = () => startCall(true);
 $("typeBtn").onclick = () => startCall(false);
-$("againBtn").onclick = () => {
+function goHome() {
   ui.shown = null;
+  $("modeLine").textContent = ui.about;
   setPhase("idle");
   $("stateText").textContent = "Ready to take your call";
   $("stateHint").textContent = READY_HINT();
   $("clock").textContent = "0:00";
+  warn("");
   show("before");
-  $("startBtn").focus();
-};
+  $("startBtn").focus({ preventScroll: true });
+}
+$("homeBtn").onclick = $("againBtn").onclick = goHome;
 $("copyBtn").onclick = async () => {
   const text = [...$("transcript").children].map((m) => `${m.firstChild.textContent}: ${m.lastChild.textContent}`).join("\n");
   const ok = await navigator.clipboard.writeText(text).then(() => true, () => false);
@@ -593,12 +760,7 @@ $("textForm").onsubmit = (e) => {
   interrupt();
   sendTurn(t, "text");
 };
-$("outage").onchange = async (e) => {
-  const session = ui.session;
-  if (!session) return;
-  const r = await api(`/api/sessions/${session}/faults`, { backend_down: e.target.checked }).catch((err) => warn(err.message));
-  if (r && ui.session === session) renderState(r.state);
-};
+$("outage").onchange = (e) => setOutage(e.target.checked);
 $("resetBtn").onclick = async () => {
   if (!confirm("Reset all demo appointments to the seed data?")) return;
   await api("/api/reset", {}).then(() => warn("Demo data was reset."), (err) => warn(`Demo data couldn't be reset: ${err.message}`));
@@ -609,7 +771,9 @@ document.addEventListener("keydown", (e) => {
   // Space on a button or in the text box keeps its own meaning.
   if (e.code === "Space" && e.target === document.body && !e.repeat) { e.preventDefault(); toggleMic(); }
 });
-for (const line of LINES) add(add($("lines"), "li"), "button", line).onclick = () => startCall(false, line);
+$("scnVoiceBtn").onclick = () => startCall(true, ui.picked);
+$("sayNext").onclick = () => doStep(ui.guide.next);
+$("scnTextBtn").onclick = () => startCall(false, ui.picked);
 
 window.addEventListener("pagehide", () => { // also closes the microphone and any open connection
   if (!ui.session) return;
@@ -623,7 +787,10 @@ const configured = api("/api/config").then((c) => {
   ui.voice = c.voice;
   $("stateHint").textContent = READY_HINT();
   $("outageRow").hidden = !c.faults_enabled;
-  $("resetBtn").hidden = !c.reset_enabled;
-  if (c.mode !== "live") $("modeLine").textContent = "Offline stand-in: replies are rule-based, not Claude's";
+  $("resetRow").hidden = !c.reset_enabled;
+  ui.faults = c.faults_enabled;
+  if (c.mode !== "live") $("modeLine").textContent = ui.about = "Offline stand-in: replies are rule-based, not Claude's";
 }).catch(() => {});
+Promise.all([api("/api/scenarios"), configured]).then(([scenarios]) => renderLibrary(scenarios))
+  .catch(() => { $("scnList").textContent = "The guided calls couldn't be loaded. Start call still works."; });
 openInspector(matchMedia("(min-width: 901px)").matches);

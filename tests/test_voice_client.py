@@ -9,7 +9,7 @@ import pytest
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not installed")
-@pytest.mark.parametrize("name", ["voice", "report"])
+@pytest.mark.parametrize("name", ["voice", "report", "timeline"])
 def test_browser_logic(name):
     tests = Path(__file__).with_name(f"{name}.test.mjs")
     run = subprocess.run(["node", "--test", str(tests)], capture_output=True, text=True, timeout=60)

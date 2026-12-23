@@ -42,13 +42,14 @@ from clinic_agent.backend.api import create_app
 from clinic_agent.backend.db import connect
 from clinic_agent.backend.seed import reset_database
 from clinic_agent.clock import Clock, SystemClock, clinic_today
-from clinic_agent.config import FAQ_PATH, Settings, load_settings
+from clinic_agent.config import FAQ_PATH, SCENARIOS_PATH, Settings, load_settings
 from clinic_agent.deepgram import Deepgram, VoiceUnavailable
 from clinic_agent.observability import configure_logging, emit, notify, watch
 from clinic_agent.speech import speech_segments
 from clinic_agent.tools.client import ClinicClient
 from clinic_agent.tools.faq import FaqKnowledgeBase
 from clinic_agent.web.listening import BYTES_PER_S, Listener
+from clinic_agent.web.scenarios import load_scenarios
 from clinic_agent.web.trace import Trace
 
 STATIC = Path(__file__).parent / "static"
@@ -204,6 +205,7 @@ def create_web_app(
     clock = clock or SystemClock()
     backend = create_app(settings, clock)
     faq = FaqKnowledgeBase.load(FAQ_PATH)
+    scenarios = [s.model_dump(exclude_none=True) for s in load_scenarios(SCENARIOS_PATH)]
     provider_factory = provider_factory or (lambda: build_provider(settings))
     if deepgram is None and settings.deepgram_api_key:
         deepgram = Deepgram(settings.deepgram_api_key)
@@ -269,6 +271,10 @@ def create_web_app(
                 "reset_enabled": settings.enable_admin,
                 "voice": deepgram is not None,
                 "clinic_today": clinic_today(clock).isoformat()}
+
+    @app.get("/api/scenarios")
+    def guided_calls() -> list[dict]:
+        return scenarios
 
     @app.post("/api/sessions")
     def new_session() -> dict:

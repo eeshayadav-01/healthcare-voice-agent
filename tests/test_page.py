@@ -72,7 +72,7 @@ def test_every_way_out_of_a_call_tells_the_server():
     assert APP.count("ui.session = null") == 1 and "ui.session = null" in end
 
 
-@pytest.mark.parametrize("file", ["index.html", "app.js", "report.js"])
+@pytest.mark.parametrize("file", ["index.html", "app.js", "report.js", "timeline.js"])
 def test_sample_figures_from_the_mockups_are_not_published(file):
     text = (STATIC / file).read_text(encoding="utf-8")
     for sample in ("$0.021", "0:43", "1.9 s", "3,860", "$0.03<"):

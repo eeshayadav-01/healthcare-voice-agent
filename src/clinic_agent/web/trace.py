@@ -42,6 +42,7 @@ _FIELDS: dict[str, tuple[str, ...]] = {
     "session_started": ("mode", "model"),
     "turn_started": ("source",),
     "turn_failed": ("error_type",),
+    "safety_check": ("found", "latency_ms"),  # the keyword check, before the model
     "turn": ("latency_ms", "degraded", "emergency_category", "tool_calls"),
     "llm_call": ("round", "latency_ms", "model", "served_by", "stop_reason", *pricing.TOKEN_FIELDS.values(),
                  "declined_attempts"),

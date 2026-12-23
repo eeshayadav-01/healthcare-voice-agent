@@ -45,7 +45,7 @@ from clinic_agent.agent.llm import LLMProvider, LLMUnavailable
 from clinic_agent.agent.prompt import GREETING, build_tools, system_prompt
 from clinic_agent.agent.state import SessionState
 from clinic_agent.clock import clinic_today
-from clinic_agent.observability import emit, timer
+from clinic_agent.observability import emit, notify, timer
 from clinic_agent.tools.executor import CHANGE_LABELS, HANDOFF_TOPIC, ToolExecutor, describe_outcome
 
 MAX_TOOL_ROUNDS = 8
@@ -197,7 +197,9 @@ class ConversationEngine:
             self.state.note_handoff_request(topic_given=guardrails.handoff_topic_given(text))
         self.state.note_doctors(guardrails.named_doctors(text))
 
-        emergency = guardrails.detect_emergency(text)
+        with timer() as t:
+            emergency = guardrails.detect_emergency(text)
+        notify(self.session_id, "safety_check", {"found": emergency is not None, "latency_ms": t["ms"]})
         if emergency:
             self.state.flag_emergency(emergency.category)
             emit(self.session_id, "emergency_escalation", emergency_category=emergency.category)

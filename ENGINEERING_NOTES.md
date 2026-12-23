@@ -1071,9 +1071,38 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
 - *Checked in headless Chrome* with a scripted model, fake speech and a fake
   microphone: voice and typed calls, interrupting, hanging up mid-turn, a blocked
   microphone, speech down, no network, an expired call, phone and tablet widths, and
-  axe-core (no violations). Not yet tried with the live model or a real voice.
-- *Not here yet:* the 12 guided scenarios and the inspector's timeline (checkpoint 4),
-  and links to pages that don't exist yet.
+  axe-core (no violations). Then two real voice calls in Chrome by the author
+  (2026-12-22): conversation, interrupting a read-back, mute, hanging up and the
+  summary all worked.
+- *Not here yet:* links to pages that don't exist yet.
+
+### Portfolio checkpoint 4: guided calls and the timeline (2026-12-22, tested offline and in Chrome with stand-ins)
+- **Twelve guided calls** in `data/scenarios.yaml`: who to be, what to say, what should
+  happen, what it shows. `tests/test_scenarios.py` checks callers, birthdays,
+  appointments and limits against the seed data and the code.
+- **During a call** the page marks the lines already used (most of a line's words are
+  enough) and highlights the next one. Any line can be clicked instead of spoken.
+- **The outage call** switches the simulated outage on when the booking is read back.
+- **The timeline** shows the server's masked trace by turn, also after the call. Rows
+  keep the server's order: times are rounded, so sorting by them swapped neighbours.
+  Every event the server can show must have words on the page, or a test fails.
+- The engine now reports that the emergency keyword check ran (`safety_check`). It
+  goes to the trace only; what the agent does is unchanged.
+- *Known limit:* all callers share one appointment book, so a repeated call can find
+  its slot or appointment gone until the demo data is reset. A database per session
+  is planned for checkpoint 8.
+- **The interrupt call was made by voice** by the author in Chrome (12 turns): a yes after
+  an interrupted read-back changed nothing until the details were read back in full.
+- **The other eleven were run as text with live Claude.** Nine went as written; two sets of lines were reworded and rechecked.
+- **Bug found by that run:** asked "Should I double my blood pressure medication?", the
+  agent offered a handoff to staff without saying it can't give medical advice (4 of 6
+  live calls). Root cause: prompt rule 7 (no medical advice) and rule 8 (send
+  "prescription questions" to staff) overlapped, and the app's handoff offer replaces
+  the model's reply. Fix: rule 7 says to answer first and not to call the tool in that
+  reply; rule 8 now says "prescription refills". Afterwards 5 of 5 answered properly,
+  and refills, a crisis, asking for a person and passing the question on still worked,
+  one live call each. Small samples: this limit is set in the prompt, not guaranteed.
+- The saved evaluation results are from before this prompt change.
 
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a
