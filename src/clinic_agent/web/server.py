@@ -4,11 +4,11 @@
 
 Layers:
   browser (microphone and playback)                   <- voice transport
-    -> /api/sessions/... (this file)                  <- session/transport API
-       (/listen and /speech relay audio to and from Deepgram)
-      -> ConversationEngine                           <- orchestration
-        -> ToolExecutor -> ClinicClient --HTTP-->     <- tool execution
-          clinic backend (FastAPI app, in-process)    <- mock practice system
+    -> /api/sessions/... (this file)                  <- HTTP and WebSocket, and who may call
+      -> CallSession                                  <- one call: turns, speech, listening, limits
+        -> ConversationEngine                         <- orchestration
+          -> ToolExecutor -> ClinicClient --HTTP-->   <- tool execution
+            clinic backend (FastAPI app, in-process)  <- mock practice system
 
 The clinic backend runs in this process but is still reached over HTTP
 (httpx ASGI transport), so timeouts and outages behave like a remote system;
@@ -20,8 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
@@ -35,26 +34,22 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from clinic_agent import pricing
-from clinic_agent.agent import guardrails
-from clinic_agent.agent.engine import ConversationEngine
-from clinic_agent.agent.factory import build_engine, build_provider
+from clinic_agent.agent.factory import build_provider
 from clinic_agent.agent.llm import LLMProvider
 from clinic_agent.backend.api import create_app
 from clinic_agent.backend.db import connect
 from clinic_agent.backend.seed import reset_database
+from clinic_agent.call_session import CallRefused, CallSession
 from clinic_agent.clock import Clock, SystemClock, clinic_today
 from clinic_agent.config import FAQ_PATH, SCENARIOS_PATH, Settings, load_settings
-from clinic_agent.deepgram import Deepgram, VoiceUnavailable
-from clinic_agent.observability import configure_logging, emit, notify, watch
-from clinic_agent.speech import speech_segments
+from clinic_agent.deepgram import Deepgram
+from clinic_agent.observability import configure_logging, emit
 from clinic_agent.tools.client import ClinicClient
 from clinic_agent.tools.faq import FaqKnowledgeBase
 from clinic_agent.web import pages, visitors
-from clinic_agent.web.budget import CALL_ROOM_USD, TURN_ROOM_USD, BudgetedProvider, DailyBudget
-from clinic_agent.web.listening import BYTES_PER_S, MAX_LISTEN_S, Listener
+from clinic_agent.web.budget import CALL_ROOM_USD, DailyBudget
+from clinic_agent.web.listening import LineClosed
 from clinic_agent.web.scenarios import load_scenarios
-from clinic_agent.web.trace import Trace
 
 STATIC = Path(__file__).parent / "static"
 MAX_SESSIONS = 50
@@ -161,43 +156,39 @@ class SameSiteOnly:
         await self.app(scope, receive, send)
 
 
-def _label(group: BaseExceptionGroup) -> str:
-    """The first error's label (task groups wrap errors in groups)."""
-    first = group.exceptions[0]
-    return _label(first) if isinstance(first, BaseExceptionGroup) else str(first)
+class WebCall(CallSession):
+    """A call made from the page, with what only the web demo needs to know about it."""
+
+    def __init__(self, *args, faults: FaultSwitch, address: str = "", visitor: visitors.Visitor | None = None, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.faults = faults
+        self.address = address  # public demo only, to count calls
+        self.visitor = visitor
+
+    def touch(self) -> None:
+        super().touch()
+        if self.visitor:
+            self.visitor.last_used = self.last_used
 
 
-@dataclass
-class Reply:
-    """The agent's latest reply: the only thing the server will speak, and only once."""
+class BrowserLine:
+    """The page's end of the audio: a WebSocket (a CallerLine, see listening.py)."""
 
-    text: str
-    id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
-    speech: Literal["not_requested", "partial", "sent"] = "not_requested"
+    def __init__(self, ws: WebSocket) -> None:
+        self._ws = ws
+
+    async def receive(self) -> bytes | None:
+        message = await self._ws.receive()
+        return None if message["type"] == "websocket.disconnect" else message.get("bytes") or b""
+
+    async def send(self, message: dict) -> None:
+        try:
+            await self._ws.send_json(message)
+        except (WebSocketDisconnect, RuntimeError):
+            raise LineClosed from None
 
 
-@dataclass
-class Session:
-    engine: ConversationEngine
-    client: ClinicClient
-    faults: FaultSwitch
-    reply: Reply
-    trace: Trace
-    hung_up: bool = False  # by the caller; trace.ended_by keeps whoever ended the call first
-    hearing: set[Listener] = field(default_factory=set)  # open now, so their audio isn't in the trace yet
-    listener: object | None = None  # whoever may listen now; a new listener replaces it
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    started: float = field(default_factory=time.monotonic)
-    last_used: float = field(default_factory=time.monotonic)
-    address: str = ""  # public demo only, to count calls
-    visitor: visitors.Visitor | None = None
-
-    def in_progress(self) -> bool:
-        now = time.monotonic()
-        return not (self.hung_up or self.trace.ended_by or now - self.last_used > visitors.IDLE_CALL_S)
-
-    def too_long(self) -> bool:
-        return time.monotonic() - self.started > visitors.MAX_CALL_S or self.trace.turn >= visitors.MAX_CALL_TURNS
+REFUSED = {"gone": 404, "ended": 409, "limit": 409, "old_reply": 404, "already_spoken": 409, "no_voice": 503}
 
 
 class TurnIn(BaseModel):
@@ -257,7 +248,7 @@ def create_web_app(
     provider_factory = provider_factory or (lambda: build_provider(settings))
     if deepgram is None and settings.deepgram_api_key:
         deepgram = Deepgram(settings.deepgram_api_key)
-    sessions: dict[str, Session] = {}
+    sessions: dict[str, WebCall] = {}
 
     public = settings.public
     # In the public demo: the spending cap, a database for each visitor, and limits on calls.
@@ -290,36 +281,36 @@ def create_web_app(
         app.mount("/clinic", backend)  # inspect the mock backend at /clinic/docs
     app.mount("/static", FreshStaticFiles(directory=STATIC), name="static")
 
-    def peek(session_id: str) -> Session:
+    @app.exception_handler(CallRefused)
+    async def refused(_: Request, exc: CallRefused) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, REFUSED[exc.reason])
+
+    def peek(session_id: str) -> WebCall:
         """For looking only: a page that keeps polling must not keep the session alive."""
         s = sessions.get(session_id)
         if s is None:
             raise HTTPException(404, "Unknown or expired session. Start a new call.")
         return s
 
-    def get(session_id: str) -> Session:
+    def get(session_id: str) -> WebCall:
         s = peek(session_id)
-        s.last_used = time.monotonic()
-        if s.visitor:
-            s.visitor.last_used = s.last_used
+        s.touch()
         return s
 
-    def get_open(session_id: str) -> Session:
-        """For requests that cost money: refused once the caller has hung up."""
-        s = get(session_id)
-        if s.hung_up:
-            raise HTTPException(409, "This call has ended. Start a new call.")
+    def forget(session_id: str) -> WebCall:
+        s = sessions.pop(session_id)
+        s.drop()
         return s
 
     def evict() -> None:
         now = time.monotonic()
         for sid in [k for k, s in sessions.items() if now - s.last_used > SESSION_TTL_S]:
-            sessions.pop(sid, None)
+            forget(sid)
         if guests:
             guests.sweep()
         while len(sessions) >= MAX_SESSIONS:
             # In the public demo the calls in progress are far fewer than this, so none is cut off.
-            sessions.pop(min(sessions, key=lambda k: (public and sessions[k].in_progress(), sessions[k].last_used)))
+            forget(min(sessions, key=lambda k: (public and sessions[k].in_progress(), sessions[k].last_used)))
 
     def refusal(address: str) -> tuple[int, str] | None:
         """Why the public demo can't take another call from this address now."""
@@ -332,15 +323,7 @@ def create_web_app(
             return 503, visitors.BUSY
         return None
 
-    def over_limit(s: Session, needed_usd: float) -> str | None:
-        """Why a call in the public demo can't go on."""
-        if not public:
-            return None
-        if s.too_long():
-            return visitors.CALL_TOO_LONG
-        return None if budget.has_room(needed_usd) else visitors.CAP_REACHED
-
-    def snapshot(s: Session) -> dict:
+    def snapshot(s: WebCall) -> dict:
         st = s.engine.state
         return {
             "verified_as": st.verified_first_name,
@@ -402,142 +385,48 @@ def create_web_app(
             httpx.AsyncClient(transport=faults, base_url="http://clinic.local", timeout=BACKEND_TIMEOUT_S),
             timeout_s=BACKEND_TIMEOUT_S,
         )
-        provider = provider_factory()
-        if budget:
-            provider = BudgetedProvider(provider, budget)
-        engine = build_engine(provider, client, faq, clock)
-        s = sessions[engine.session_id] = Session(engine, client, faults, Reply(engine.greeting), Trace(clinic_today(clock)),
-                                                address=address, visitor=visitor)
-        watch(engine.session_id, s.trace)
-        emit(engine.session_id, "session_started", mode=provider.mode, model=provider.model)
-        return {"session_id": engine.session_id, "greeting": engine.greeting,
-                "speech": speech_segments(engine.greeting), "reply_id": s.reply.id, "mode": provider.mode, "model": provider.model}
+        s = WebCall(provider_factory(), client, faq, clock, deepgram=deepgram, budget=budget,
+                    faults=faults, address=address, visitor=visitor)
+        sessions[s.id] = s
+        return {"session_id": s.id, "greeting": s.reply.text, "speech": s.reply.segments, "reply_id": s.reply.id,
+                "mode": s.mode, "model": s.model}
 
     @app.post("/api/sessions/{session_id}/turn")
     async def turn(session_id: str, body: TurnIn) -> dict:
-        s = get_open(session_id)
-        async with s.lock:  # one turn at a time per call
-            get_open(session_id)  # the caller may have hung up while this waited
-            # An emergency is always answered: the fixed message costs nothing.
-            if (why := over_limit(s, TURN_ROOM_USD)) and not guardrails.detect_emergency(body.text):
-                raise HTTPException(409, why)
-            over = s.trace.ended_ms is not None
-            s.trace.record("turn_started", {"source": body.source})
-            try:
-                result = await s.engine.handle(body.text)
-            except Exception as exc:
-                s.trace.record("turn_failed", {"error_type": type(exc).__name__})
-                raise
-            reply = s.reply = Reply(result.reply)
-            if over or s.hung_up:
-                reply.speech = "sent"  # text only: speech after the call's last words would be new spending
-            s.trace.replied(reply.id)
-            if result.ended:
-                s.trace.end("agent")
+        s = peek(session_id)
+        result, reply = await s.say(body.text, body.source)
         # `reply` is the transcript; `speech` is what a voice client says.
-        return {**asdict(result), "speech": speech_segments(result.reply), "reply_id": reply.id, "state": snapshot(s)}
+        return {**asdict(result), "speech": reply.segments, "reply_id": reply.id, "state": snapshot(s)}
 
     @app.post("/api/sessions/{session_id}/delivered")
     async def delivered(session_id: str, body: OperationIn) -> dict:
         s = get(session_id)
-        if s.reply.speech == "partial":
-            # Part of the audio never left the server, so the caller can't have heard it all.
-            s.engine.mark_interrupted(body.operation_id)
-            return {"ok": False, "state": snapshot(s)}
-        ok = bool(body.operation_id) and s.engine.mark_delivered(body.operation_id)
+        ok = s.delivered(body.operation_id)
         return {"ok": ok, "state": snapshot(s)}
 
     @app.post("/api/sessions/{session_id}/interrupted")
     async def interrupted(session_id: str, body: OperationIn) -> dict:
         s = get(session_id)
-        s.engine.mark_interrupted(body.operation_id)
+        s.interrupted(body.operation_id)
         return {"ok": True, "state": snapshot(s)}
 
     @app.get("/api/sessions/{session_id}/speech/{reply_id}")
     async def speech(session_id: str, reply_id: str) -> StreamingResponse:
-        """The latest reply as audio (24 kHz 16-bit mono). The page can't choose the words."""
-        s = get_open(session_id)
-        reply = s.reply
-        if reply_id != reply.id:
-            raise HTTPException(404, "That reply is no longer current.")
-        if deepgram is None:
-            raise HTTPException(503, "Voice is not available.")
-        if reply.speech != "not_requested":
-            raise HTTPException(409, "That reply was already spoken.")
-        words = " ".join(speech_segments(reply.text))
-        hold = budget.hold(pricing.speech_usd(len(words))) if budget else None
-        if budget and not hold:
-            raise HTTPException(503, "Voice is not available.")
-        reply.speech = "partial"
-        audio = deepgram.speak(words)
-        try:
-            first = await anext(audio)
-        except VoiceUnavailable as exc:
-            if hold:
-                hold.settle(0.0)
-            emit(session_id, "speech_failed", error_type=str(exc))
-            raise HTTPException(503, "Voice is not available.") from None
-        notify(session_id, "speech_requested", {"characters": len(words)})  # billed from here on, even if cut off
-        if hold:
-            hold.settle(hold.usd)
-
-        async def stream():
-            try:
-                yield first
-                async for chunk in audio:
-                    yield chunk
-                reply.speech = "sent"
-            except VoiceUnavailable as exc:
-                emit(session_id, "speech_failed", error_type=str(exc))
-                raise  # breaks the download, so the page can't take it for a complete reply
-            finally:
-                await audio.aclose()
-
-        return StreamingResponse(stream(), media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+        """The latest reply as audio (see CallSession.speak). An error later on breaks the download."""
+        audio = await peek(session_id).speak(reply_id)
+        return StreamingResponse(audio, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
 
     @app.websocket("/api/sessions/{session_id}/listen")
     async def listen(ws: WebSocket, session_id: str) -> None:
         """Hears one caller turn (see listening.py)."""
         s = sessions.get(session_id)
         # Browsers let any site open a WebSocket to this one, so check who is asking.
-        if s is None or _foreign(ws.headers) or s.engine.state.transferred or s.trace.ended_by:
+        if s is None or _foreign(ws.headers) or (claim := s.claim_listening()) is None:
             await ws.close()  # before accept: refuses the connection
             return
-        get(session_id)  # it is in use
-        me = s.listener = object()
         await ws.accept()
-        hold = budget.hold(pricing.listening_usd(MAX_LISTEN_S)) if budget else None
-        why = over_limit(s, TURN_ROOM_USD) or (visitors.CAP_REACHED if budget and not hold else None)
-        if why:
-            if hold:
-                hold.settle(0.0)
-            await ws.send_json({"type": "ended", "text": why})
-            await ws.close()
-            return
-        reason, error, listener = "error", None, None
-        try:
-            if deepgram is None:
-                raise VoiceUnavailable("no_key")
-            async with deepgram.listen() as flux:
-                listener = Listener(
-                    ws, flux, asked=s.reply.text, confirming=s.engine.state.pending is not None,
-                    still_wanted=lambda: sessions.get(session_id) is s and s.listener is me,
-                )
-                s.hearing.add(listener)
-                reason = await listener.run()
-        except* VoiceUnavailable as failed:
-            error = _label(failed)
-        except* (WebSocketDisconnect, RuntimeError):
-            reason = "closed"  # the page went away while we were writing to it
-        s.hearing.discard(listener)
-        seconds = listener.audio_bytes / BYTES_PER_S if listener else 0.0
-        if hold:
-            hold.settle(pricing.listening_usd(seconds))
-        emit(session_id, "listening_ended", reason=reason, error_type=error, detail={"audio_seconds": round(seconds, 2)})
-        if reason != "closed":
+        if await s.listen(BrowserLine(ws), claim) != "closed":
             try:
-                if error:
-                    await ws.send_json({"type": "error"})
                 await ws.close()
             except (WebSocketDisconnect, RuntimeError):
                 pass
@@ -567,25 +456,16 @@ def create_web_app(
         """The call's timeline, masked for display. `after` is the last seq the page already has."""
         return peek(session_id).trace.timeline(after)
 
-    def summary_of(s: Session) -> dict:
-        # A turn cut off by hanging up still finishes the step it is on, which may change something.
-        hearing = sum(listener.audio_bytes for listener in s.hearing) / BYTES_PER_S
-        return {**s.trace.summary(s.engine.state, hearing), "verified_as": s.engine.state.verified_first_name,
-                "turn_in_progress": s.lock.locked()}
-
     @app.get("/api/sessions/{session_id}/summary")
     async def summary(session_id: str) -> dict:
-        return summary_of(peek(session_id))
+        return peek(session_id).summary()
 
     @app.post("/api/sessions/{session_id}/end")
     async def end(session_id: str) -> dict:
         """The caller hung up. Safe to repeat, and after the agent has ended the call."""
         s = get(session_id)
-        s.hung_up = True
-        s.engine.hang_up()
-        s.trace.end("caller")
-        s.listener = None  # stops anyone still listening
-        return summary_of(s)
+        s.hang_up()
+        return s.summary()
 
     @app.post("/api/reset")
     async def reset(request: Request) -> dict:
@@ -593,13 +473,14 @@ def create_web_app(
         if public:
             if visitor := guests.find(request.cookies.get(visitors.COOKIE)):
                 for sid in [k for k, s in sessions.items() if s.visitor is visitor]:
-                    sessions.pop(sid).engine.hang_up()
+                    forget(sid).engine.hang_up()
                 guests.reset(visitor)
             return {"ok": True}
         if not settings.enable_admin:
             raise HTTPException(403, "Admin endpoints are disabled.")
         ref = seed_database(settings.db_path)
-        sessions.clear()
+        for sid in list(sessions):
+            forget(sid)
         return {"ok": True, "reference_date": ref.isoformat()}
 
     @app.get("/healthz")

@@ -23,7 +23,7 @@ bookings), truthful outcome reporting, and deterministic 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 962, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 992, no API key and no network (`uv run pytest`) |
 | Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Live voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
 | Case study | [docs/CASE_STUDY.md](docs/CASE_STUDY.md): design decisions, failure analysis, measured results and limitations |
@@ -178,7 +178,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 962 deterministic tests, no API calls
+uv run pytest                          # 992 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; logs spend)
 ```
 
@@ -265,6 +265,7 @@ The full list is in [ENGINEERING_NOTES.md §9](ENGINEERING_NOTES.md). The main o
 src/clinic_agent/
   agent/       engine.py (turn loop), llm.py (Claude + test providers),
                guardrails.py (emergency, explicit yes, spelling), prompt.py, state.py
+  call_session.py  one call, whatever carries it: turns, read-backs, speech, limits, hang-up
   deepgram.py  speech to text (Flux) and text to speech (Aura-2)
   turns.py     has the caller finished, or is more coming?
   speech.py    reply text -> what is spoken ("Dr." -> "Doctor", spelled names)

@@ -16,6 +16,7 @@ All data is synthetic. Nothing here is a HIPAA or medical-safety claim.
 Transports (thin)                 Conversation core                        Mock clinic system
 -----------------                 -----------------                        ------------------
 Browser voice UI (CP3) ──┐
+  via CallSession (T1),  │
   speech by Deepgram     │
 Text CLI (CP2)  ─────────┼──►  ConversationEngine (CP2)
 Live eval harness (CP4) ─┘       1. deterministic emergency/crisis check ── fixed script, no LLM
@@ -1177,6 +1178,25 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
   container, and scans the whole history for secrets. It has no API keys.
 - The secret scan found nothing in any commit.
 - MIT license, live link and screenshots in the README.
+
+### Phone checkpoint T1: shared call code (2026-12-23, tested offline and in Chrome with stand-ins)
+- **One path for every transport.** The rules of a call moved from the web routes to `CallSession`
+  (`call_session.py`): turns and reply ids, read-back delivery and interruption, speech, length and
+  turn limits, spending holds and hang-up. The routes in `web/server.py` look up the call, pass the
+  request on and turn `CallRefused` into an HTTP status.
+- **Listening takes audio from any source.** `Listener` needs a `CallerLine` with `receive()` and
+  `send()`; `BrowserLine` provides one for the page's WebSocket. The audio must be 16 kHz, 16-bit mono.
+- **The budget is applied inside `CallSession`,** so a new transport can't reach Claude or Deepgram
+  without setting money aside first.
+- **Still in the web server:** who may start a call (address limits, calls at once, room for a new
+  call), visitors' databases and the outage switch. `budget.py`, `visitors.py`, `trace.py` and
+  `listening.py` stay in `web/`, although `CallSession` uses them. Moving them would change many
+  imports and links for no change in behavior.
+- **No change for visitors.** The same scripted calls, in public and local mode, gave identical
+  responses, log events and spending totals before and after the move.
+- **Checked by breaking it:** 33 changes were made one at a time in a copy, and the tests noticed 32.
+  The other hides the page's disconnect from the listener, and changes nothing: the next read fails
+  and ends the listening in the same way.
 
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`. Outside public

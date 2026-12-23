@@ -1,13 +1,16 @@
-"""One spell of listening: browser microphone -> this server -> Deepgram Flux.
+"""One spell of listening: the caller's audio -> this server -> Deepgram Flux.
 
-A connection is opened each time the page starts listening and lasts until the
+The audio can come from anywhere that provides a CallerLine. In the browser demo
+that is a WebSocket (BrowserLine in server.py).
+
+A connection is opened each time the transport starts listening and lasts until the
 caller finishes one turn, so no audio is sent while the agent thinks or talks
 and nothing heard earlier can leak into a later turn. The finished text goes
-back to the page, which sends it through the normal turn endpoint: speech gets
-no path of its own around the safety rules.
+back to the transport, which sends it through CallSession.say() like typed text:
+speech gets no path of its own around the safety rules.
 
-Browser -> server: binary frames of 16 kHz 16-bit mono audio.
-Server -> browser: {"type": "partial", "text"}, then exactly one of
+Caller -> server: pieces of 16 kHz 16-bit mono audio.
+Server -> caller: {"type": "partial", "text"}, then exactly one of
   {"type": "turn", "text", "endpointing_ms"?}   the caller finished
   {"type": "stopped", "reason"}                 silence, limit or replaced
   {"type": "error"}                             speech recognition is unavailable
@@ -19,8 +22,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-
-from fastapi import WebSocket, WebSocketDisconnect
+from typing import Protocol
 
 from clinic_agent.deepgram import FLUX, FluxConnection
 from clinic_agent.turns import hold_seconds, unmarked_seconds
@@ -31,6 +33,20 @@ BYTES_PER_S = FLUX["sample_rate"] * 2
 MAX_AUDIO_BYTES = int(MAX_LISTEN_S * BYTES_PER_S)
 
 
+class LineClosed(Exception):
+    """The caller's connection is gone."""
+
+
+class CallerLine(Protocol):
+    """The caller's end of the audio, whatever carries it."""
+
+    async def receive(self) -> bytes | None:
+        """The next piece of audio, empty if there is nothing to pass on, or None once the caller is gone."""
+
+    async def send(self, message: dict) -> None:
+        """Pass on one of the messages above. Raises LineClosed if the caller is gone."""
+
+
 class _Ended(Exception):
     def __init__(self, reason: str) -> None:
         self.reason = reason
@@ -38,9 +54,9 @@ class _Ended(Exception):
 
 class Listener:
     def __init__(
-        self, ws: WebSocket, flux: FluxConnection, asked: str, confirming: bool, still_wanted: Callable[[], bool]
+        self, line: CallerLine, flux: FluxConnection, asked: str, confirming: bool, still_wanted: Callable[[], bool]
     ) -> None:
-        self.ws, self.flux, self.asked, self.confirming = ws, flux, asked, confirming
+        self.line, self.flux, self.asked, self.confirming = line, flux, asked, confirming
         self.still_wanted = still_wanted
         self.audio_bytes = 0
 
@@ -55,17 +71,16 @@ class Listener:
         except* TimeoutError:
             reason = "limit"
         if reason not in ("turn", "closed"):
-            await self.ws.send_json({"type": "stopped", "reason": reason})
+            await self.line.send({"type": "stopped", "reason": reason})
         return reason
 
     async def _pass_audio_on(self) -> None:
         while True:
-            message = await self.ws.receive()
-            if message["type"] == "websocket.disconnect":
+            chunk = await self.line.receive()
+            if chunk is None:
                 raise _Ended("closed")
             if not self.still_wanted():
                 raise _Ended("replaced")
-            chunk = message.get("bytes")
             if not chunk:
                 continue
             if self.audio_bytes + len(chunk) > MAX_AUDIO_BYTES:
@@ -128,6 +143,6 @@ class Listener:
 
     async def _send(self, message: dict) -> None:
         try:
-            await self.ws.send_json(message)
-        except (WebSocketDisconnect, RuntimeError):
+            await self.line.send(message)
+        except LineClosed:
             raise _Ended("closed") from None
