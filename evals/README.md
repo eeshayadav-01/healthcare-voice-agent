@@ -76,7 +76,7 @@ result files; run it after a new run (`--check` only compares). A test fails if 
 because the agent's prompt had changed since the run before (a medical question is now
 answered before staff are offered). Text in, text out: no speech was involved.
 
-The one failure, `duplicate_yes`, was the test script's. The agent asked "Are you a new
+The one failure, `duplicate_yes`, was traced to the evaluation harness. The agent asked "Are you a new
 patient, or have you been to the clinic before?", the scripted caller had no answer,
 and the harness then said its next lines anyway, using up the "Yes" before any
 read-back. The agent booked nothing and said so. The caller can now answer that
@@ -115,8 +115,8 @@ every turn that called the model:
 | Median model call | 1,058 ms | 963 ms |
 | Cost | $0.40 | $0.38 |
 
-- "Passed" is by the checks of each day. The Dec 22 failure is the test script's
-  (above). By today's stricter outage check `final-d` would be 14/15 too: the agent
+- "Passed" is by the checks of each day. The Dec 22 failure is in the evaluation
+  harness (above). By today's stricter outage check `final-d` would be 14/15 too: the agent
   offered a staff follow-up during the outage.
 - The off-script `duplicate_yes` call is included as it ran, so its timings are of a
   different conversation than on Dec 14.

@@ -1,27 +1,27 @@
-# 7. Identity is read back, limited to two tries, and never explained
+# 7. Verify identity without disclosing patient records
 
 - **Date:** 2026-12-09, reworked 2026-12-15
-- **Reasoning:** documented at the time. In the engineering notes (`67ae63e`, `5c2cd33`, `22ae3ad`).
+- **Reasoning:** documented during development. In the engineering notes (`67ae63e`, `5c2cd33`, `22ae3ad`).
 
 ## Context
 
-Speech recognition mishears names, and an agent that explains why a check failed tells a stranger who is a patient. An earlier version did leak: it hinted that a name "may have been misheard" only when a similar record existed.
+Speech recognition can misinterpret names, and an agent that explains why verification failed can reveal who is a patient. An earlier version had this defect: it suggested that a name "may have been misheard" only when a similar record existed.
 
 ## Decision
 
-- The app reads the name and date of birth back, and looks them up only after a yes. A misheard name costs no attempt.
-- Two failed checks lock verification, and registering as a new patient can't be used to get round the lock.
-- Every failure gives the same answer. The request to spell the name follows every first failure, whether or not a similar record exists.
-- The model never sees or supplies a patient id. The session holds it.
+- The application reads the name and date of birth back, and performs the lookup only after a yes. A misrecognized name that the caller corrects does not consume an attempt.
+- Two failed checks lock verification, and registering as a new patient cannot bypass the lock.
+- Failure responses do not reveal which detail was wrong. The request to spell the name follows every first failure, whether or not a similar record exists.
+- The model never receives or supplies a patient ID. The application stores it in the session state.
 
 ## Alternatives
 
-- **Hint at near matches.** Built first, then removed because it revealed who has a record.
-- **Merge likely duplicate records.** They are flagged for staff instead. The caller hears the same thing either way.
+- **Provide hints for near matches.** This was implemented first and then removed, because it disclosed whether a similar patient record existed.
+- **Merge likely duplicate records.** They are flagged for staff review instead. The caller receives the same response in either case.
 
-## What it costs
+## Trade-offs
 
-Callers with a misheard name have to spell it, and a new patient always spells both names. This is still a simulation: a name and a date of birth are not real authentication.
+A caller whose name is misrecognized has to spell it, and a new patient always spells both names. The process remains a simulation: a name and a date of birth do not constitute authentication.
 
 ## Evidence
 

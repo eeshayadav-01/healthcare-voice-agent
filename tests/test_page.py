@@ -25,7 +25,7 @@ def test_the_text_evaluation_numbers_come_from_the_saved_run():
     value, about = metric("passed")
     assert value == f"{sum(r['passed'] for r in run)} of {len(run)}"
     assert [r["scenario"] for r in run if not r["passed"]] == ["duplicate_yes"] == [r["scenario"] for r in rerun if r["passed"]]
-    assert "gap in the test script" in about
+    assert "traced to the evaluation harness" in about
     value, about = metric("cost")
     assert value == f"${sum(r['cost_usd'] for r in run) / len(run):.3f}" and "speech not included" in about
     # As evals/live_e2e.py counts them: turns that ended in an emergency script are left out.

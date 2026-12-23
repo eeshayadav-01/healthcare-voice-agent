@@ -1143,6 +1143,15 @@ and after a call. Plain JavaScript, no build step, fonts served by us.
   and so failed the test suite.
 - **Decision record 4** compared medium effort on the old prompt with low effort on the new one.
 
+### Editorial revision of the pages and documents (2026-12-22, tested offline and in Chrome)
+- The three pages, the demo page, the guided calls, the case study and the decision records
+  were rewritten in a consistent engineering style. Metrics, limitations and links are unchanged.
+- Decision records now say "documented during development" or "retrospective" (10 and 11).
+- **The redundant CP6 safeguard** (`mark_presented` refusing a report from an earlier turn) was
+  removed again in a scratch copy: all 925 tests still passed. `test_late_delivery_report_is_refused`
+  doesn't isolate it, because `begin_turn` has already cancelled the proposal. It is kept as
+  defense in depth, and the case study says so.
+
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`, and a
   burst of new sessions can evict live ones (cap of 50, oldest first).

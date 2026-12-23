@@ -39,10 +39,10 @@ def test_the_main_figures_counted_another_way():
 
 def test_the_page_shows_the_figures_with_their_sample_and_date():
     for text in (
-        "18 of 19 live test calls passed", "19 scripted calls on December 22, 2026, one run", "median reply, 86 turns 1.1 s",
+        "Evaluating Agent Reliability, Latency, and Cost", "18 of 19 live text calls passed", "19 scripted calls on December 22, 2026, one run", "median reply, 86 turns 1.1 s",
         "average Claude cost per call $0.024", "16 spoken turns in 3 calls", "median delay, 16 turns 3.7 s",
         "15 shared scenarios December 14 December 22", "Median reply 1.8 s 1.1 s", "2 of 6", "5 of 5",
-        "They don't show that the agent is reliable",
+        "too small to establish reliability", "The published result remains 18 of 19",
     ):
         assert text in PAGE, text
 
@@ -83,8 +83,8 @@ def page_with(text=None, comparison=None) -> str:
 
 def test_the_page_works_for_a_run_without_failures():
     page = page_with({"passed": 19, "failed": []}, {"new": REPORT["comparison"]["new"] | {"passed": 15}})
-    assert "19 of 19 live test calls passed" in page
-    for text in ("The miss was", "that failed", "failed call", "new patient, or"):
+    assert "19 of 19 live text calls passed" in page
+    for text in ("remaining failure", "Failure analysis", "Failed scenarios", "failed call", "new patient, or"):
         assert text not in page, text
 
 
@@ -92,7 +92,7 @@ def test_the_page_works_for_a_run_without_failures():
 def test_another_failure_does_not_get_the_story_of_this_one(failed):
     page = page_with({"passed": 19 - len(failed), "failed": failed})
     assert all(name in page for name in failed)
-    for text in ("The miss was the test's", "Are you a new patient", "passed its one rerun"):
+    for text in ("traced to the evaluation harness", "Are you a new patient", "passed one rerun"):
         assert text in PAGE and text not in page, text
 
 

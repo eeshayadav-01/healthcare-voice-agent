@@ -1,23 +1,23 @@
-# 11. Plain JavaScript, with no framework and no build step
+# 11. Use plain JavaScript without a build step
 
 - **Date:** 2026-12-14, kept for the new page on 2026-12-22
-- **Reasoning:** in hindsight. The notes say that it was done, not why.
+- **Reasoning:** retrospective. The notes say that it was done, not why.
 
 ## Context
 
-The demo is one page with three views and four small text pages. The hard parts are the microphone, audio playback and turn-taking, not the interface.
+The interface consists of a demo page with three views and three text pages. Most of its complexity is in microphone input, audio playback and turn-taking, not in rendering.
 
 ## Decision
 
-Plain JavaScript and CSS files served by FastAPI. The text pages are rendered on the server and work without scripts.
+FastAPI serves plain JavaScript and CSS files. The text pages are rendered on the server and remain readable without scripts.
 
 ## Alternatives
 
-In hindsight, the alternative was React. It would have meant a build step and moving voice code that already worked and was tested.
+In retrospect, React is the main alternative. It would have required a build step and the migration of voice code that already worked and was tested.
 
-## What it costs
+## Trade-offs
 
-State is updated by hand, which gets harder as a page grows. The call page's script is the largest file in the interface, and most of it is checked in a browser rather than by unit tests.
+Interface state is updated manually, which becomes harder to maintain as a page grows. The call page's script is the largest file in the interface, and most of it is checked in a browser instead of by unit tests.
 
 ## Evidence
 

@@ -122,9 +122,9 @@ async def test_the_architecture_page_states_the_limits_in_the_code(site):
     html = " ".join((await site.get("/architecture")).text.split())
     assert "The model proposes. The application decides." in html
     assert (turns.GRACE_S, turns.YES_HOLD_S, turns.DETAIL_HOLD_S) == (0.9, 1.2, 3.0)
-    assert "waits 0.9 s in case you go on, 1.2 s after a yes to a read-back, and 3 s in the middle" in html
+    assert "holds it for 0.9 s in case the caller continues, 1.2 s after a yes to a read-back, and 3 s during an incomplete number" in html
     assert "after 8 rounds of tool calls or 30 seconds" in html
-    assert "2 failed checks lock the call" in html and "after 0.5 s" in html and "5 s limit" in html
+    assert "2 failed checks lock verification for the call" in html and "after 0.5 s" in html and "5 s limit" in html
 
 
 # ------------------------------------------------------------ decision records
@@ -139,13 +139,13 @@ def test_the_decision_records_say_where_their_reasons_come_from():
     for file in ADRS:
         text = file.read_text(encoding="utf-8")
         title = re.match(r"# \d+\. (.+)", text).group(1)
-        [mark] = re.findall(r"^- \*\*Reasoning:\*\* (documented at the time|in hindsight)\.", text, re.M)
+        [mark] = re.findall(r"^- \*\*Reasoning:\*\* (documented during development|retrospective)\.", text, re.M)
         assert f"[{title}]({file.name})" in index and re.search(rf"\({file.name}\).*{mark}", index, re.I)
         for commit in re.findall(r"`([0-9a-f]{7})`", text):
             assert commit in KNOWN_COMMITS, commit
         marks.append(mark)
     page = (pages.WEB / "pages/architecture.html").read_text(encoding="utf-8")
-    assert "Ten explain" in page and marks.count("documented at the time") == 10
+    assert "For ten, the reasoning was documented during development" in page and marks.count("documented during development") == 10
 
 
 # Checked against git by hand; the tests must also run from a copy without history.

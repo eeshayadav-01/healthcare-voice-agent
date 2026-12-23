@@ -1,25 +1,25 @@
-# 12. Live evaluation with a scripted caller, judged on the database
+# 12. Evaluate the live model with a deterministic scripted caller
 
 - **Date:** 2026-12-14
-- **Reasoning:** documented at the time. In the evaluation script (`c6a776d`).
+- **Reasoning:** documented during development. In the evaluation script (`c6a776d`).
 
 ## Context
 
-The offline tests use a scripted stand-in for the model, so they can't show what the real model says or tries.
+The offline tests replace the model with a scripted provider, so they cannot show how the real model responds or which tools it requests.
 
 ## Decision
 
-A script plays the caller against the real model, with a fresh database and a fixed date for every scenario. A scenario passes on what is in the database and the session afterwards, plus a few checks on the wording. Every transcript is also read by hand.
+A deterministic script plays the caller against the real model, with a fresh database and a fixed date for each scenario. Pass criteria are based on the resulting database and session state, with a few checks on the wording. Every transcript is also reviewed manually.
 
 ## Alternatives
 
-- **A second model as the caller.** It would be more varied, but it would cost more and behave differently on every run.
+- **Use a second model as the caller.** This would add variety, but it would cost more and make the caller's behavior less reproducible.
 
-## What it costs
+## Trade-offs
 
-The scripted caller is more cooperative than a real person, and it can go off script. On December 22 the agent asked it a fair question it had no answer for, and the scenario failed for that reason alone.
+The scripted caller is more cooperative than a real caller and cannot answer a question it has no response for. On December 22 the agent asked a reasonable question that the script did not cover, and the scenario failed for that reason.
 
-Checks also miss things that reading finds. One run passed 19 of 19 while the agent was offering a callback it couldn't save.
+Automated checks can also miss defects that manual review finds. One run passed 19 of 19 while the agent was offering a callback that it could not save.
 
 ## Evidence
 

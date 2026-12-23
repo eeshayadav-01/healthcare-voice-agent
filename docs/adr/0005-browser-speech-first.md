@@ -1,25 +1,25 @@
-# 5. Browser speech first, instead of a streaming voice pipeline
+# 5. Use browser speech APIs before a streaming voice pipeline
 
 - **Date:** 2026-12-14, partly replaced 2026-12-22
-- **Reasoning:** documented at the time. In the engineering notes (`db39a32`).
+- **Reasoning:** documented during development. In the engineering notes (`db39a32`).
 
 ## Context
 
-The first plan was a server-side pipeline: Pipecat, Deepgram for listening and Cartesia for speaking, over WebRTC.
+The initial plan was a server-side pipeline over WebRTC, using Pipecat with Deepgram for recognition and Cartesia for synthesis.
 
 ## Decision
 
-Use the speech recognition and voice built into Chrome, with one page and a small session API. The conversation engine takes text and returns text, so the voice layer can be swapped later.
+Use Chrome's built-in speech recognition and synthesis, with one page and a small session API. The conversation engine accepts and returns text, so the voice layer can be replaced independently.
 
 ## Alternatives
 
-- **The Pipecat pipeline.** It offers real interruption by voice and a path to telephony, at the price of two more vendors, a media server, and much more to run.
+- **The Pipecat pipeline.** It supports interruption by voice and a path to telephony, but it requires two more vendors, a media server and more operational complexity.
 
-## What it costs
+## Trade-offs
 
-Chrome's recognition can't be tuned, there is no path to a phone line, and callers interrupt with a button.
+Chrome's recognition cannot be tuned, there is no path to telephony, and callers interrupt with a button.
 
-Eight days later this was partly reversed, because Chrome kept losing a short "no" ([decision 6](0006-deepgram-through-our-server.md)). The engine didn't have to change for that, which is what the split was for.
+This decision was partly reversed eight days later because Chrome repeatedly failed to return a short "no" ([decision 6](0006-deepgram-through-our-server.md)). The replacement did not require changes to the conversation engine.
 
 ## Evidence
 

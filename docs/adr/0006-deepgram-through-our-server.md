@@ -1,30 +1,30 @@
-# 6. Deepgram for speech, through our own server
+# 6. Route Deepgram speech services through the application server
 
 - **Date:** 2026-12-22
-- **Reasoning:** documented at the time. In the engineering notes (`1c71847`).
+- **Reasoning:** documented during development. In the engineering notes (`1c71847`).
 
 ## Context
 
-Chrome's voice sounded robotic, and its recognition often returned nothing at all for a lone "no". The page had no way to recover the lost word.
+Chrome's synthesized voice sounded robotic, and its recognizer often returned no text for a short "no". The page had no way to recover a word that was never reported.
 
 ## Decision
 
-Deepgram Flux listens and Aura-2 speaks. Both go through our server:
+Use Deepgram Flux for recognition and Aura-2 for synthesis, and route both through the application server:
 
-- the API key never reaches the browser;
-- recognised speech enters the engine the same way as typed text, so voice has no path around the safety rules;
-- the server speaks only its own latest reply, so the page can't be used to generate other speech;
-- there is one listening connection per caller turn, so nothing heard earlier leaks into a later turn.
+- the API key is never exposed to the browser;
+- recognized speech enters the engine through the same path as typed text, so voice input cannot bypass the safety rules;
+- the server synthesizes only its own latest reply, so the page cannot be used to generate other speech;
+- each caller turn uses a separate recognition connection, so audio from an earlier turn cannot affect a later one.
 
-The microphone is off while the agent talks.
+The microphone is muted while the agent speaks.
 
 ## Alternatives
 
-- **Keep Chrome's speech.** The page can't recover a word that Chrome never reports.
+- **Keep Chrome's speech APIs.** The page cannot recover a word that Chrome does not report.
 
-## What it costs
+## Trade-offs
 
-Callers interrupt with a button or Esc, not by talking. Audio goes to a third party. Flux is set to end turns quickly, so the server waits 0.9 s in case the caller goes on (1.2 s after a yes, 3 s in the middle of a number or a spelling), and that wait is part of every spoken reply.
+Callers interrupt with a button or the Esc key, not by voice. Audio is sent to a third party. Flux is configured to end turns quickly, so the server holds each turn for 0.9 s in case the caller continues (1.2 s after a yes to a read-back, and 3 s during an incomplete number, date or spelling). This hold contributes to the voice delay.
 
 ## Evidence
 

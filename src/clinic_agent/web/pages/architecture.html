@@ -1,116 +1,116 @@
 {% extends "layout.html" %}
 {% block title %}Architecture{% endblock %}
-{% block description %}How the voice agent is put together: the model proposes, and the application decides what is allowed.{% endblock %}
+{% block description %}The architecture of the voice agent: the model proposes actions, and the application validates and authorizes them.{% endblock %}
 {% block path %}/architecture{% endblock %}
 {% macro box(x, y, w, h, title, line, kind="") %}
 <g class="box {{ kind }}"><rect x="{{ x }}" y="{{ y }}" width="{{ w }}" height="{{ h }}" rx="10"/><text x="{{ x + w // 2 }}" y="{{ y + h // 2 - 5 }}"><tspan class="t">{{ title }}</tspan><tspan x="{{ x + w // 2 }}" dy="21">{{ line }}</tspan></text></g>
 {% endmacro %}
 {% block main %}
-    <h1>The model proposes. The application decides.</h1>
-    <p class="lead">Claude chooses what to say and which tool to ask for. The rules that protect patient records and bookings are enforced in code, not in the prompt.</p>
+    <h1>System Architecture</h1>
+    <p class="lead"><strong>The model proposes. The application decides.</strong> Claude manages the conversation and requests tools. Application code validates each request and enforces the rules for identity, consent and transactional integrity.</p>
 
     <figure class="card diagram">
       <svg viewBox="0 0 1190 410" role="img" aria-labelledby="dTitle dDesc">
         <title id="dTitle">System diagram</title>
-        <desc id="dDesc">The browser sends the caller's words as text to the application server. Checks for emergency words and for a plain yes run first. Then the conversation engine calls Claude, which proposes tools. The tool executor decides whether each call is allowed, using the session state, and reaches the clinic backend over HTTP. The backend stores data in SQLite. Audio goes from the browser to Deepgram through the same server.</desc>
+        <desc id="dDesc">The browser sends the caller's words as text to the application server. Deterministic guardrails check for emergency phrases and for an unambiguous yes first. Then the conversation engine calls Claude, which proposes tools. The tool executor decides whether each call is allowed, using the session state, and reaches the clinic backend over HTTP. The backend stores data in SQLite. Audio goes from the browser to Deepgram through the same server.</desc>
         <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker></defs>
         <path class="server" d="M272 14H864a14 14 0 0 1 14 14V386a14 14 0 0 1-14 14H708a14 14 0 0 1-14-14V200H272a14 14 0 0 1-14-14V28a14 14 0 0 1 14-14z"/>
-        <text class="servername" x="280" y="48">Application server: decides what is allowed</text>
+        <text class="servername" x="280" y="48">Application server: validation and authorization</text>
         <g class="lines">
           <path d="M182 130H276"/><path d="M442 130H496"/><path d="M662 130H708"/><path d="M862 130H996"/>
           <path d="M95 182V286" class="both"/><path d="M580 182V286" class="both"/><path d="M786 182V286" class="both"/><path d="M1085 182V286" class="both"/>
         </g>
         {{ box(10, 80, 170, 100, "Browser", "microphone, playback") }}
-        {{ box(280, 80, 160, 100, "Before the model", "emergencies, strict yes") }}
+        {{ box(280, 80, 160, 100, "Guardrails", "emergency, consent") }}
         {{ box(500, 80, 160, 100, "Engine", "turn loop, deadlines") }}
         {{ box(712, 80, 148, 100, "Tool executor", "permission checks") }}
         {{ box(1000, 80, 170, 100, "Clinic backend", "mock practice system") }}
-        {{ box(10, 290, 170, 90, "Deepgram", "hears and speaks", "outside") }}
+        {{ box(10, 290, 170, 90, "Deepgram", "speech services", "outside") }}
         {{ box(500, 290, 160, 90, "Claude", "Opus 5.5, low effort", "outside") }}
         {{ box(712, 290, 148, 90, "Session state", "identity, pending") }}
         {{ box(1000, 290, 170, 90, "SQLite", "one booking per slot") }}
         <g class="labels">
           <text x="219" y="118">text</text><text x="938" y="118">HTTP, {{ "%g" % limits.backend_timeout }} s limit</text>
-          <text x="106" y="228" class="start">audio, relayed</text><text x="106" y="246" class="start">by our server</text>
+          <text x="106" y="228" class="start">audio, relayed</text><text x="106" y="246" class="start">by the server</text>
           <text x="592" y="240" class="start">proposes tools</text>
         </g>
       </svg>
       <ol class="diagramlist">
         <li><b>Browser</b> microphone, playback and transcript</li>
-        <li><b>Deepgram</b> Flux hears, Aura-2 speaks, relayed by our server</li>
-        <li><b>Before the model</b> emergency words, and whether the caller said a plain yes</li>
-        <li><b>Engine</b> runs the turn, with deadlines and fallbacks</li>
-        <li><b>Claude</b> answers, or proposes a tool call</li>
-        <li><b>Tool executor and session state</b> decide whether the call is allowed</li>
+        <li><b>Deepgram</b> Flux recognition and Aura-2 synthesis, relayed by the server</li>
+        <li><b>Guardrails</b> emergency detection and recognition of an unambiguous yes</li>
+        <li><b>Engine</b> orchestrates the turn, with deadlines and fallbacks</li>
+        <li><b>Claude</b> replies or proposes a tool call</li>
+        <li><b>Tool executor and session state</b> validate and authorize the call</li>
         <li><b>Clinic backend and SQLite</b> reached over HTTP, one booking per slot</li>
       </ol>
-      <figcaption class="note"><span class="key">Dark area: our server. Green boxes: outside services.</span> The clinic backend is a mock that runs in the same process but is still reached over HTTP.</figcaption>
+      <figcaption class="note"><span class="key">Dark area: application server. Green boxes: external services.</span> The clinic backend is a mock that runs in the same process but is still reached over HTTP.</figcaption>
     </figure>
 
     <section aria-labelledby="turn">
-      <h2 id="turn">One change, from voice to database</h2>
+      <h2 id="turn">Lifecycle of an appointment change</h2>
       <ol class="turnsteps">
-        <li><h3>You stop talking</h3><p>Deepgram Flux marks the end of the turn. The server waits {{ limits.hold }} s in case you go on, {{ limits.hold_yes }} s after a yes to a read-back, and {{ "%g" % limits.hold_detail }} s in the middle of a number or a spelling.</p></li>
-        <li><h3>Checks run first</h3><p>Emergency words get a fixed script with no model call. Code decides whether you said a plain yes.</p></li>
-        <li><h3>Claude picks a tool</h3><p>It can look things up or propose a change. It can't commit one on its own.</p></li>
-        <li><h3>Code reads it back</h3><p>The app writes the question from validated details, and Aura-2 speaks it.</p></li>
-        <li><h3>You say yes</h3><p>Only your very next turn counts, and only if you heard the whole read-back. Then the change is made, once.</p></li>
+        <li><h3>End-of-turn detection</h3><p>Deepgram Flux marks the end of the turn. The server holds it for {{ limits.hold }} s in case the caller continues, {{ limits.hold_yes }} s after a yes to a read-back, and {{ "%g" % limits.hold_detail }} s during an incomplete number, date or spelling.</p></li>
+        <li><h3>Deterministic guardrails</h3><p>An emergency phrase returns a fixed script without a model call. Code also determines whether the caller gave an unambiguous yes.</p></li>
+        <li><h3>Model and tool selection</h3><p>Claude can look up information or propose a change. It cannot commit a change on its own.</p></li>
+        <li><h3>Validated read-back</h3><p>The application generates the confirmation question from validated data, and Aura-2 speaks it.</p></li>
+        <li><h3>Confirmation and commit</h3><p>Only a yes in the next turn authorizes the change, and only if the read-back played in full. The change is then committed once.</p></li>
       </ol>
-      <p class="note">How long this takes is on the evaluations page, for <a href="/evaluations#voice">voice calls</a> and <a href="/evaluations#text">text calls</a> separately.</p>
+      <p class="note">The evaluations page reports latency separately for <a href="/evaluations#voice">voice calls</a> and <a href="/evaluations#text">text calls</a>.</p>
     </section>
 
     <section aria-labelledby="parts">
       <h2 id="parts">Components</h2>
-      <p class="lead">What each part does, why, and what it costs. Each one links to its code, its tests and a decision record.</p>
+      <p class="lead">The responsibility, rationale and trade-offs of each component, with links to its source code, tests and decision record.</p>
       {% set parts = [
-        {"id": "checks", "name": "Before the model",
-         "what": "Every caller turn is checked in code for emergency and crisis words, and for a plain yes, before Claude sees it.",
-         "why": "An emergency answer should always be the same, and the model shouldn't be the judge of whether the caller agreed.",
-         "alt": "Leaving both to the prompt, or matching emergency words anywhere. The second was the first version, and \"poison ivy\" got the 911 script.",
-         "cost": "A false alarm ends scheduling for the rest of that call.",
-         "limit": "Phrase lists, in English only. Claude is the backstop and can report an emergency the list misses.",
+        {"id": "checks", "name": "Deterministic guardrails",
+         "what": "Every caller turn is checked in code for emergency and crisis phrases, and for an unambiguous yes, before the model receives it.",
+         "why": "An emergency response must be consistent, and the model should not decide whether the caller gave consent.",
+         "alt": "Relying on the prompt for both decisions, or matching emergency words in any context. The second was the first implementation, and \"poison ivy\" triggered the 911 script.",
+         "cost": "A false positive prevents scheduling for the rest of that call.",
+         "limit": "Detection uses English phrase lists. The model serves as a fallback and can report an emergency that the list misses.",
          "adr": "0009-emergencies-before-the-model", "code": ["src/clinic_agent/agent/guardrails.py"], "tests": ["tests/test_emergencies.py"]},
-        {"id": "confirming", "name": "Confirming changes",
-         "what": "Every booking, move or cancellation is proposed first, and committed only after a plain yes to a read-back the app wrote.",
-         "why": "In the first version, a yes could answer a different question from the one the change was waiting on.",
-         "alt": "Trusting the model to confirm. The prompt still asks it to, but that is not the guarantee.",
-         "cost": "An unusual way of saying yes means hearing the read-back again.",
-         "limit": "What counts as a plain yes is a phrase list, in English only.",
+        {"id": "confirming", "name": "Change confirmation",
+         "what": "Each booking, reschedule or cancellation is first a proposal. It is committed only after an unambiguous yes to a read-back generated by the application.",
+         "why": "In the first version, a yes could authorize a pending change even when it answered a different question.",
+         "alt": "Relying on the model to confirm. The prompt still instructs it to wait for a clear yes, but the application enforces the rule.",
+         "cost": "An unrecognized form of yes requires another read-back.",
+         "limit": "Affirmative responses are recognized with English phrase patterns.",
          "adr": "0001-two-step-changes", "code": ["src/clinic_agent/agent/state.py", "src/clinic_agent/agent/guardrails.py"], "tests": ["tests/test_engine.py"]},
         {"id": "engine", "name": "Conversation engine",
-         "what": "Runs each turn: checks, Claude, tools, reply. It stops after %d rounds of tool calls or %g seconds."|format(limits.rounds, limits.deadline),
-         "why": "The app has to interrupt the model to speak its own read-backs and to keep deadlines.",
-         "alt": "The SDK's tool runner, or a hosted agent. The loop has to be one the app can stop.",
-         "cost": "More code to own and test.",
-         "limit": "One model and one effort setting have been through the full evaluation.",
+         "what": "Orchestrates each turn: guardrails, model calls, tool calls and the reply. It stops after %d rounds of tool calls or %g seconds."|format(limits.rounds, limits.deadline),
+         "why": "The application must be able to interrupt the model to speak its own read-backs and enforce deadlines.",
+         "alt": "The SDK's tool runner, or a hosted agent. The application needs a loop that it can stop and take over.",
+         "cost": "More code to maintain and test, including every failure path.",
+         "limit": "Only one model and one effort setting have completed the full evaluation.",
          "adr": "0003-own-tool-loop", "code": ["src/clinic_agent/agent/engine.py", "src/clinic_agent/agent/llm.py"], "tests": ["tests/test_engine.py", "tests/test_llm.py"]},
-        {"id": "speech", "name": "Speech",
-         "what": "Deepgram Flux listens and Aura-2 speaks. Both go through our server, so the key stays there and speech follows the same path as typed text.",
-         "why": "Chrome's own recognition often returned nothing for a short \"no\".",
-         "alt": "Chrome's speech, which was the first version, and before that a planned Pipecat pipeline over WebRTC.",
-         "cost": "The microphone is off while the agent talks, so callers interrupt with a button.",
-         "limit": "No telephony. Slow spelling is still the weak spot.",
+        {"id": "speech", "name": "Speech services",
+         "what": "Deepgram Flux provides recognition and Aura-2 provides synthesis. Both are routed through the application server, which keeps the API key private and gives speech the same processing path as typed text.",
+         "why": "Chrome's recognizer often returned no text for a short \"no\".",
+         "alt": "Chrome's speech APIs, which were the first version, and before that a planned Pipecat pipeline over WebRTC.",
+         "cost": "The microphone is muted while the agent speaks, so callers interrupt with a button or the Esc key.",
+         "limit": "There is no telephony integration, and slow spelling remains unreliable.",
          "adr": "0006-deepgram-through-our-server", "code": ["src/clinic_agent/deepgram.py", "src/clinic_agent/web/listening.py", "src/clinic_agent/turns.py"], "tests": ["tests/test_voice_web.py", "tests/test_turn_taking.py"]},
-        {"id": "identity", "name": "Identity",
-         "what": "Name and date of birth are read back, then matched. %d failed checks lock the call."|format(limits.attempts),
-         "why": "A misheard name shouldn't cost an attempt, and a refusal shouldn't reveal who is a patient.",
-         "alt": "Hinting at near matches. It was built, then removed, because it revealed who has a record.",
-         "cost": "A caller whose name is misheard has to spell it.",
-         "limit": "This is a simulation. A name and a date of birth are not real authentication.",
+        {"id": "identity", "name": "Identity verification",
+         "what": "The name and date of birth are read back and then matched against the patient records. %d failed checks lock verification for the call."|format(limits.attempts),
+         "why": "Correcting a misrecognized name should not consume an attempt, and a failed check should not reveal who is a patient.",
+         "alt": "Providing hints for near matches. This was implemented and then removed, because it disclosed whether a similar record existed.",
+         "cost": "A caller whose name is misrecognized has to spell it.",
+         "limit": "Verification is simulated. A name and a date of birth do not constitute authentication.",
          "adr": "0007-identity-without-hints", "code": ["src/clinic_agent/tools/executor.py"], "tests": ["tests/test_executor.py", "tests/test_registration.py"]},
         {"id": "backend", "name": "Clinic backend",
-         "what": "A mock practice system with its own rules: one booking per slot, moves that happen completely or not at all, and patients who can only touch their own appointments.",
-         "why": "A real clinic system would be somebody else's, reached over a network. That is where the hard failures are.",
-         "alt": "Calling the service class directly. Simpler, but it hides timeouts and lost replies.",
+         "what": "A mock practice system that enforces data integrity independently of the agent: one active booking per slot, atomic reschedules, and ownership checks on every appointment.",
+         "why": "A production clinic system would be external and accessed over a network, where timeouts and lost responses occur.",
+         "alt": "Calling the service class directly. This is simpler, but it hides timeouts and lost responses.",
          "cost": "About 1 to 3 ms per local call.",
-         "limit": "SQLite on one machine, and no authentication between the services.",
+         "limit": "SQLite on a single host, with no authentication between the services.",
          "adr": "0002-backend-over-http", "code": ["src/clinic_agent/backend/service.py", "src/clinic_agent/backend/db.py"], "tests": ["tests/test_concurrency.py", "tests/test_service.py"]},
         {"id": "recovery", "name": "Failure recovery",
-         "what": "A failed change is retried once with the same key, after %g s. If the outcome is still unknown, it is looked up before anyone tries again."|format(limits.retry_delay),
-         "why": "A lost reply can hide a booking that went through.",
-         "alt": "Letting the model decide when to retry. In a manual test it refused two valid retries, then hung up.",
-         "cost": "A caller may hear that the outcome is unknown.",
-         "limit": "Requests for staff are stored in the same backend, so they fail with it.",
+         "what": "A failed change is retried once with the same idempotency key, after %g s. If the outcome of an appointment change is still unknown, the application looks it up before a later retry."|format(limits.retry_delay),
+         "why": "A lost response can conceal a booking that was saved.",
+         "alt": "Letting the model decide when to retry. In a manual test it refused two valid retries and then ended the call.",
+         "cost": "A caller may be told that the outcome is unknown.",
+         "limit": "Staff requests are stored in the same backend, so they are unavailable during the same outage.",
          "adr": "0008-unknown-outcomes", "code": ["src/clinic_agent/tools/client.py", "src/clinic_agent/tools/executor.py"], "tests": ["tests/test_outages.py"]},
       ] %}
       <div class="library parts">
@@ -125,10 +125,10 @@
             <h3 id="{{ p.id }}-name">{{ p.name }}</h3>
             <p class="what">{{ p.what }}</p>
             <dl>
-              <div><dt>Why it works this way</dt><dd>{{ p.why }}</dd></div>
-              <div><dt>What else was considered</dt><dd>{{ p.alt }}</dd></div>
-              <div><dt>What it costs</dt><dd>{{ p.cost }}</dd></div>
-              <div><dt>Known limits</dt><dd>{{ p.limit }}</dd></div>
+              <div><dt>Rationale</dt><dd>{{ p.why }}</dd></div>
+              <div><dt>Alternatives</dt><dd>{{ p.alt }}</dd></div>
+              <div><dt>Trade-offs</dt><dd>{{ p.cost }}</dd></div>
+              <div><dt>Limitations</dt><dd>{{ p.limit }}</dd></div>
             </dl>
             <p class="sources"><a href="{{ repo('docs/adr/' ~ p.adr ~ '.md') }}">Decision record</a>
 {% for f in p.code + p.tests %}
@@ -143,7 +143,7 @@
 
     <section aria-labelledby="records">
       <h2 id="records">Decision records</h2>
-      <p class="lead">Twelve decisions, each on one page. Ten explain reasons that were written down when the decision was made. Two are marked "in hindsight", because the reason was only written later. <a href="{{ repo('docs/adr/README.md') }}">Read them on GitHub</a>.</p>
+      <p class="lead">Twelve records document the context, alternatives and trade-offs of the main design decisions. For ten, the reasoning was documented during development. Two are marked as retrospective, because their reasoning was written later. <a href="{{ repo('docs/adr/README.md') }}">Read them on GitHub</a>.</p>
     </section>
 {% endblock %}
 {% block scripts %}

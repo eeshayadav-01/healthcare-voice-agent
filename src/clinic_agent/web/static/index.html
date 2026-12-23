@@ -37,7 +37,7 @@
       <section class="card">
         <h2>What the agent did</h2>
         <ul id="sumActions" class="actions"></ul>
-        <p class="note">Taken from the server's own record of the call, not from what the agent said.</p>
+        <p class="note">Generated from the server's record of the call, not from the agent's statements.</p>
       </section>
       <dl id="sumFacts" class="facts"></dl>
       <p id="sumCost" class="note" hidden></p>
@@ -114,7 +114,7 @@
             <dt>Clinic system</dt><dd id="kvClinic">Up</dd>
             <dt>Estimated cost so far</dt><dd id="kvCost">–</dd>
           </dl>
-          <h3>Where the last turn's time went</h3>
+          <h3>Latency breakdown, last turn</h3>
           <p id="timeLine" class="note">Nothing measured yet.</p>
           <div id="timeBar" class="timebar" hidden></div>
           <label id="outageRow" class="check"><input type="checkbox" id="outage"> Simulate a clinic system outage</label>
@@ -124,7 +124,7 @@
           <div id="timeline" class="timeline" role="region" aria-labelledby="timelineTitle" tabindex="0"></div>
         </div>
         <details class="card people" data-in="during">
-          <summary>Made-up callers you can be</summary>
+          <summary>Synthetic caller profiles</summary>
           <table>
             <thead><tr><th scope="col">Name</th><th scope="col">Date of birth</th></tr></thead>
             <tbody>
@@ -143,25 +143,25 @@
 
     <!-- Every number here is checked against committed files by tests/test_page.py. -->
     <section class="metrics" data-in="before" aria-label="Measured results">
-      <div><b data-metric="passed">18 of 19</b><strong>text evaluation calls passed</strong><span>Live model, scripted callers, Dec 22. The miss was a gap in the test script; fixed, and that call passed its rerun. <a href="/evaluations#text">Results</a></span></div>
-      <div><b data-metric="text">1.1 s</b><strong>median reply, text evaluation</strong><span>86 turns, Dec 22, no speech involved</span></div>
+      <div><b data-metric="passed">18 of 19</b><strong>text evaluation calls passed</strong><span>Live model, scripted callers, Dec 22. The remaining failure was traced to the evaluation harness. <a href="/evaluations#text">Results</a></span></div>
+      <div><b data-metric="text">1.1 s</b><strong>median reply, text evaluation</strong><span>86 turns, Dec 22, speech not included</span></div>
       <div><b data-metric="voice">3.7 s</b><strong>median reply, by voice</strong><span>16 turns in 3 calls, one speaker. <a href="/evaluations#voice">How it was measured</a></span></div>
       <div><b data-metric="cost">$0.024</b><strong>Claude cost per text evaluation call</strong><span>Average, speech not included</span></div>
       <div><b data-metric="tests">925</b><strong>offline tests</strong><span>No network or API key needed</span></div>
     </section>
 
     <section class="try" data-in="before" aria-labelledby="tryTitle">
-      <h2 id="tryTitle">Test it where voice agents usually break</h2>
-      <p class="lead">Twelve guided calls, grouped by the engineering they exercise. Use the made-up callers only: in a voice call, audio goes to Deepgram to be transcribed.</p>
+      <h2 id="tryTitle">Guided test scenarios</h2>
+      <p class="lead">Twelve guided calls that exercise consent, identity, turn-taking, failure recovery and safety. Use only the synthetic caller profiles: in a voice call, audio is sent to Deepgram for transcription.</p>
       <div class="library">
         <div id="scnList" class="scnlist"></div>
         <article id="scnCard" class="scncard" aria-labelledby="scnName" hidden>
           <div><p id="scnGroup" class="group"></p><h3 id="scnName" tabindex="-1"></h3></div>
           <div><h4 id="scnWho"></h4><ol id="scnSteps" class="says"></ol></div>
           <dl>
-            <div><dt>What should happen</dt><dd id="scnExpect"></dd></div>
+            <div><dt>Expected behavior</dt><dd id="scnExpect"></dd></div>
             <div><dt>What this demonstrates</dt><dd id="scnShows"></dd></div>
-            <div><dt>Watch in the engineering inspector</dt><dd id="scnWatch"></dd></div>
+            <div><dt>What to observe in the engineering inspector</dt><dd id="scnWatch"></dd></div>
           </dl>
           <p id="scnNote" class="note" hidden></p>
           <div class="row">

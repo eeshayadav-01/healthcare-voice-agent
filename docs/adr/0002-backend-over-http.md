@@ -1,25 +1,25 @@
-# 2. The agent reaches the clinic system over HTTP, even in one process
+# 2. Access the clinic backend through an HTTP boundary
 
 - **Date:** 2026-12-09
-- **Reasoning:** documented at the time. In the engineering notes of the first milestone (`67ae63e`).
+- **Reasoning:** documented during development. In the engineering notes of the first milestone (`67ae63e`).
 
 ## Context
 
-A real receptionist agent would talk to somebody else's scheduling system. The hard failures happen at that boundary: timeouts, unreachable hosts, and replies that get lost after the change was saved.
+A production agent would integrate with an external scheduling system. The most difficult failures occur at that boundary: timeouts, unreachable hosts, and responses lost after a change was saved.
 
 ## Decision
 
-The agent uses an HTTP client. In the demo, the requests go to the FastAPI app in memory, so no second server is needed. Wrapping that transport is enough to simulate an outage.
+The agent accesses the backend through an HTTP client. In the demo, requests are routed to the FastAPI application in memory, so no second server is needed. Wrapping that transport is sufficient to simulate an outage.
 
 ## Alternatives
 
-- **Call the service class directly.** Simpler, but it hides the boundary that causes the hardest bugs.
+- **Call the service class directly.** This is simpler, but it hides the boundary where the most difficult failures occur.
 
-## What it costs
+## Trade-offs
 
-About 1 to 3 ms per local call, which is small next to a model call.
+Each local call adds about 1 to 3 ms, which is small relative to a model call.
 
-It also caused a bug of its own: httpx's timeouts don't apply to in-memory requests, so the 5 second limit did nothing until the client enforced it itself (`76ef8ba`).
+The in-process transport also introduced a defect. httpx does not apply its timeouts to in-memory requests, so the 5 second limit had no effect until the client enforced it directly (`76ef8ba`).
 
 ## Evidence
 

@@ -1,23 +1,23 @@
-# 3. The application runs its own tool loop
+# 3. Implement the tool loop in the application
 
 - **Date:** 2026-12-14
-- **Reasoning:** documented at the time. In the engineering notes (`db39a32`).
+- **Reasoning:** documented during development. In the engineering notes (`db39a32`).
 
 ## Context
 
-The application has to step in between model calls: to speak its own read-back, to stop at a deadline, and to log every call.
+The application must intervene between model calls to speak its own read-back, enforce a deadline and log each call.
 
 ## Decision
 
-A hand-written loop on the Messages API, limited to 8 rounds and 30 seconds per turn. Tool schemas are generated from the same Pydantic models that validate the calls, so what the model sees and what the code accepts can't drift apart.
+The application implements the loop on the Messages API, with a limit of 8 rounds and 30 seconds per turn. Tool schemas are generated from the Pydantic models that perform input validation, so the interface shown to the model and the inputs accepted by the code stay consistent.
 
 ## Alternatives
 
-- **The SDK's tool runner, or a hosted agent.** The loop has to be one the application can stop and take over.
+- **The SDK's tool runner, or a hosted agent.** The application needs a loop that it can interrupt and take over.
 
-## What it costs
+## Trade-offs
 
-More code to own and test. The failure paths (timeouts, empty replies, a turn cut off in the middle of a change) are ours to handle.
+There is more code to maintain and test. The application is responsible for the failure paths, including timeouts, empty replies and a turn interrupted during a commit.
 
 ## Evidence
 

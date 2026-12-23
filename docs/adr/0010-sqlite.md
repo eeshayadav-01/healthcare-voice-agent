@@ -1,23 +1,23 @@
-# 10. SQLite for the mock clinic
+# 10. Use SQLite for the mock clinic backend
 
 - **Date:** 2026-12-09
-- **Reasoning:** in hindsight. The notes recorded its limits at the time, but not why it was chosen.
+- **Reasoning:** retrospective. The notes recorded its limits at the time, but not why it was chosen.
 
 ## Context
 
-The mock clinic needs real transactions and constraints, because preventing double bookings is one of the things being shown. It also has to start fresh for every test.
+The mock clinic needs transactions and constraints, because preventing double bookings is one of the behaviors the project demonstrates. It must also start from a clean state for each test.
 
 ## Decision
 
-SQLite in WAL mode. Every write takes the write lock at the start of its transaction, and a unique index allows one active booking per slot even if the application code is wrong.
+Use SQLite in WAL mode. Each write acquires the write lock at the start of its transaction, and a unique index permits only one active booking per slot, even if the application logic is wrong. Together they provide the transactional integrity the demo requires.
 
 ## Alternatives
 
-None were written down. In hindsight, the obvious alternative is PostgreSQL. It would suit several servers, but every test and every visitor to the repository would then need a database server.
+No alternatives were recorded at the time. In retrospect, PostgreSQL is the main one. It would suit a deployment with several servers, but every test environment and every person running the repository would need a database server.
 
-## What it costs
+## Trade-offs
 
-It fits one machine, not several. Name matching loads all patients into Python, which is fine for a small demo only.
+The design suits a single host. Name matching also loads all patients into Python, which is acceptable only at demonstration scale.
 
 ## Evidence
 

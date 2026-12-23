@@ -1,233 +1,245 @@
-# Building a voice agent that waits for a real yes
+# Engineering a Healthcare Voice AI Agent
 
-An AI receptionist for a fictional clinic. It books, moves and cancels appointments by voice, and nothing changes until the caller agrees to exactly what will happen.
+The design, failure analysis and evaluation of a real-time AI receptionist that registers patients and manages appointments, with every change validated by application code and confirmed by the caller.
 
 Eesha Bandaru, December 2026
 
-## The one-minute version
+## Summary
 
-- **The problem:** A language model is good at conversation, but it can't guarantee anything. A booking system has to.
-- **What I built:** A voice receptionist you can call from the browser. Claude runs the conversation. Deepgram does the listening and speaking. My code decides what is allowed.
-- **The key decision:** The model can only propose a change. The app reads the details back, and only a plain yes in the caller's very next turn commits it.
-- **The hardest bug:** A yes could have confirmed the wrong question, and nothing had gone visibly wrong yet.
-- **The result:** 18 of 19 live text calls passed. The miss was a gap in my test script. By voice, the median delay was 3.7 s over 16 turns, which still feels slow.
-- **What it isn't:** A medical product. All patients are made up, and it isn't HIPAA compliant.
+- **Problem:** A language model handles open-ended conversation well, but its output is probabilistic. Identity checks and appointment changes need deterministic guarantees.
+- **System:** A browser-based voice receptionist for a fictional clinic. Claude manages the conversation, Deepgram provides speech recognition and synthesis, and a Python application enforces the business rules.
+- **Key design decision:** The model can only propose a change. The application reads the validated details back, and commits only if the caller's next turn is an unambiguous yes.
+- **Most significant defect:** A pending booking remained confirmable across unrelated turns, so a yes to a different question could have authorized it. I found it by analyzing a call in which nothing had visibly failed.
+- **Results:** 18 of 19 live text calls passed. The remaining failure was traced to the evaluation harness. In separate voice calls, the median delay was 3.7 s over 16 turns.
+- **Scope:** An engineering demonstration with synthetic data. It is not HIPAA compliant and has not been clinically validated.
 
 ## 1. Problem and motivation
 
-Calling a clinic to move an appointment is a simple task, but the details matter. Who is calling? Which appointment? Did they really agree to the new time?
+Rescheduling a clinic appointment is a short conversation with strict correctness requirements. The system has to identify the caller, select the right appointment, and establish that the caller agreed to the exact change.
 
-A language model handles the conversation part well. It copes with "actually, could we do Thursday instead?" far better than a phone menu. But it can also call a tool too early, misread a yes, or say something is booked when it isn't. In a chat that's annoying. In a clinic, someone misses an appointment.
+A language model is well suited to the conversational part. It can follow a correction such as "actually, could we do Thursday instead?" without a predefined menu. It can also call a tool too early, misinterpret an answer, or claim that an operation succeeded when it did not. In appointment scheduling, any of these can cause a missed visit.
 
-So the question behind this project was: how do you let a model run the call without trusting it with the outcome?
+The central engineering question was how to let a model lead the conversation without giving it authority over patient records.
 
 ## 2. Scope and requirements
 
-The agent can:
+The agent supports five workflows:
 
-- check who is calling, or register a new patient;
-- book, move and cancel appointments;
-- answer questions about the clinic from a fixed list of facts;
-- pass a request to staff;
-- give the 911 or 988 advice in an emergency.
+- verifying an existing patient or registering a new one;
+- booking, rescheduling and cancelling appointments;
+- answering clinic questions from a fixed knowledge file;
+- recording a request for staff follow-up;
+- giving 911 or 988 guidance in an emergency.
 
-It has to follow these rules:
+I defined these requirements:
 
-- No change without a clear yes to the exact details.
-- No access to appointments before an identity check.
-- No double bookings.
-- Never say something happened if it didn't.
-- No medical advice.
+- **Explicit consent:** no change without a clear yes to the exact details.
+- **Access control:** no access to appointments before identity verification.
+- **Transactional integrity:** no double bookings and no partially completed reschedules.
+- **Truthful outcomes:** no claim of success unless the operation succeeded.
+- **Clinical boundary:** no medical advice.
 
-Real patient data, real authentication and phone lines were out of scope. The clinic system behind the agent is a mock that I wrote.
+Real patient data, production authentication and telephony were out of scope. The clinic system behind the agent is a mock that I wrote.
 
 ## 3. System architecture
 
-One caller turn goes through these steps:
+A spoken turn passes through six stages:
 
-1. The browser sends audio through my server to Deepgram, which returns text.
-2. Code checks the text for emergency words, and for a plain yes if a change is waiting.
-3. Claude answers or asks for a tool.
-4. The tool executor checks the request: is the caller verified, is the slot free, has this been confirmed?
-5. The clinic system makes the change inside a database transaction.
-6. The reply goes back to the browser as speech.
+1. The browser streams audio through the application server to Deepgram, which returns text.
+2. Deterministic guardrails check the text for emergency phrases and, if a change is pending, for an unambiguous yes.
+3. Claude replies or requests a tool.
+4. The tool executor validates the input and checks the request against the session state: identity, pending operation and confirmation.
+5. The clinic backend applies an authorized change inside a database transaction.
+6. The reply is returned to the browser and synthesized as speech.
 
-There are two layers of protection, on purpose. The conversation layer knows who is calling and what they agreed to. The database layer protects the records whatever the agent does. For example, a unique index allows one active booking per slot, even if my own code has a bug.
+The safety rules are enforced in two layers. The conversation layer manages session state: who the caller is and what they have confirmed. The data layer protects the records regardless of what the agent does. For example, a unique index permits only one active booking per slot, even if the application logic is wrong.
 
-The [Architecture page](../src/clinic_agent/web/pages/architecture.html) has the diagram and a card for each part.
+The [Architecture page](../src/clinic_agent/web/pages/architecture.html) has the system diagram and describes each component.
 
-## 4. Decisions and alternatives
+## 4. Design decisions and alternatives
 
-I keep [twelve decision records](adr/README.md). These four shaped the project most.
+I maintain [twelve decision records](adr/README.md) covering the context, alternatives and trade-offs. These four had the greatest influence on the design.
 
-| Decision | Alternative | What it costs |
+| Decision | Alternative | Trade-off |
 |---|---|---|
-| [The model proposes, code commits](adr/0001-two-step-changes.md) | Trust the prompt | An unusual yes means hearing the question again |
-| [Talk to the clinic over HTTP](adr/0002-backend-over-http.md), even in one process | Call the code directly | A little more code, and one timeout bug |
-| [My own tool loop](adr/0003-own-tool-loop.md) | The SDK's tool runner | I own every failure path |
-| [Chrome's speech first](adr/0005-browser-speech-first.md), Deepgram later | A full streaming pipeline | No interrupting by voice, no phone line |
+| [Separate proposing a change from committing it](adr/0001-two-step-changes.md) | Rely on the prompt to obtain consent | An unrecognized form of yes requires another read-back |
+| [Access the clinic backend over HTTP](adr/0002-backend-over-http.md), even within one process | Call the service class directly | Additional client code, and a timeout defect specific to in-process transport |
+| [Implement the tool loop in the application](adr/0003-own-tool-loop.md) | Use the SDK's tool runner | The application is responsible for every failure path |
+| [Start with Chrome's speech APIs](adr/0005-browser-speech-first.md), then move to Deepgram | Build a streaming voice pipeline first | No interruption by voice and no telephony |
 
-Each record says whether I wrote the reason down at the time or only in hindsight.
+Each record states whether its reasoning was documented during development or reconstructed retrospectively.
 
-## 5. Voice engineering
+## 5. Voice pipeline and turn-taking
 
-The first version used the speech built into Chrome. It needed no extra accounts and had few moving parts. Then real use showed the limits: the voice was robotic, and a lone "no" sometimes returned nothing at all. I moved to Deepgram, Flux for listening and Aura-2 for speaking. The conversation engine only handles text, so it didn't have to change for that.
+The first version used Chrome's built-in speech APIs, which needed no additional vendor accounts and few components. Testing exposed two limitations: the synthesized voice sounded robotic, and the recognizer sometimes returned no text for a short "no". I replaced it with Deepgram, using Flux for recognition and Aura-2 for synthesis. Because the conversation engine accepts and returns only text, this change did not require modifying the engine.
 
-Three things needed the most care:
+Three problems required specific handling:
 
-- **Knowing when someone has finished.** Flux is quick, but it can end a turn at a comma. "Yes... but not Tuesday" first arrived as "yes". So the server waits 0.9 s in case the caller goes on, 1.2 s after a yes to a read-back, and 3 s in the middle of a phone number or a spelling.
-- **Very short words.** In tests with synthetic voices, Flux lost 11 of 48 lone yes or no clips after pure silence. With faint noise added it lost 0 of 96, so the page adds faint noise.
-- **Knowing what was heard.** A read-back only counts if its last sound has played. If the caller interrupts, the change is cancelled.
+- **End-of-turn detection.** Flux responds quickly but can end a turn at a pause. In testing, "Yes... but not Tuesday" was first delivered as "yes", which would have authorized the change. The server therefore holds a turn for 0.9 s by default, 1.2 s after a yes to a read-back, and 3 s during an incomplete phone number, date or spelling. This reduces premature endings at the cost of added latency.
+- **Short utterances.** In tests with synthetic voices, Flux lost 11 of 48 lone yes or no clips that followed digital silence. With low-level noise added, it lost 0 of 96, so the browser mixes faint noise into the microphone signal.
+- **Playback state.** A read-back can be confirmed only after its audio has finished playing. If the caller interrupts it, the pending change is cancelled.
 
-The microphone is off while the agent talks. That avoids echo, but callers have to interrupt with a button or the Esc key.
+The microphone is muted while the agent speaks. This half-duplex design avoids echo without echo cancellation, but callers must interrupt with a button or the Esc key.
 
-## 6. Agent and tool calling
+## 6. LLM orchestration and tool calling
 
-The model is Claude Opus 5.5 at low effort, because every second of thinking is silence on the call. I wrote the tool loop myself. It has to stop the model when a read-back is needed, limit a turn to 8 rounds of tool calls and 30 seconds, and take over when something fails.
+The agent uses Claude Opus 5.5 at low effort, because model latency is heard as silence on a call. I implemented the tool loop in the application so that it can end the model's turn when a read-back is required, limit a turn to 8 rounds of tool calls and 30 seconds, and take over when a model call fails.
 
-The model's tool requests are treated like form input from a stranger. It can't send a patient id, because the session supplies that. Extra fields are rejected. The tool descriptions are generated from the same classes that check the input, so the two can't drift apart.
+Tool arguments are treated as untrusted input. Pydantic models validate each request and reject unknown fields. The model cannot supply a patient ID, because the application injects it from the verified session. The tool schemas sent to Claude are generated from the same Pydantic models, which keeps the advertised interface and the validation rules consistent.
 
-When a change is proposed, the model's turn ends. The question the caller hears is written by the app from checked data:
+When the model proposes a change, the application ends the model's turn and generates the confirmation question from validated data:
 
 > To confirm, I'll book a follow-up visit with Dr. James Okafor on Monday, January 11 at 8 AM. Shall I go ahead?
 
-## 7. Safety and identity
+The details the caller confirms are therefore the details that will be committed, not a paraphrase by the model.
 
-- **Emergencies** are checked in code before the model runs. A match gets a fixed 911 or 988 script, and scheduling is locked for the rest of the call. The model can also report an emergency that the word list misses.
-- **Identity** is a name and a date of birth, read back before the lookup. Two failed checks lock it. Every failure sounds the same, so the agent doesn't reveal who is a patient.
-- **Medical advice** is refused by a prompt rule. That is weaker than code, and I say so.
-- **Logs** hold tool names, timings and result codes. They don't hold what the caller said.
+## 7. Safety and identity verification
 
-A name and a date of birth are not real authentication. A real clinic would need something stronger, such as a code sent to the phone number on file.
+- **Emergency detection** runs as a deterministic check before the model. A match returns a fixed 911 or 988 script and blocks scheduling for the rest of the call. The model can also report an emergency that the phrase list misses, which triggers the same script and block.
+- **Identity verification** uses a name and a date of birth, which are read back before the lookup. Two failed attempts lock verification. The responses do not reveal which detail was wrong or whether a similar patient record exists.
+- **Medical advice** is restricted by a prompt rule. This is a weaker control than the rules enforced in code.
+- **Operational logs** contain tool names, timings and result codes, and exclude what the caller said.
 
-## 8. Reliability
+A name and a date of birth do not constitute authentication. A production system would need a stronger factor, such as a one-time code sent to the phone number on file.
 
-The hardest case is a timeout. If the clinic system doesn't answer, the booking may or may not have been made. Trying again could book twice. Not trying again could leave the caller with the wrong answer.
+## 8. Reliability and failure recovery
 
-So every change carries a key. If the same key arrives twice, the clinic system returns the first result instead of booking again. The app retries once by itself. If that fails too, the caller hears either that nothing was changed or that the outcome is unknown. If they ask to try again, the app first looks up what happened.
+The most difficult failure to handle is a timeout during a commit, because the client cannot tell whether the change was saved. An unprotected retry could create a duplicate booking. Treating the timeout as a failure could tell the caller that nothing happened when it did.
 
-If Claude fails, the caller hears a fixed apology that claims nothing. After a second failure in a row, the app saves a request for staff and ends the call.
+Each change therefore carries an idempotency key. If the backend receives the same key twice, it returns the stored result instead of repeating the operation. The table summarizes the main failure modes and their handling.
+
+| Failure mode | Handling |
+|---|---|
+| A commit request fails | The application retries once with the same idempotency key |
+| The retry also fails | The caller is told either that nothing was changed or that the outcome is unknown |
+| The caller asks to retry an appointment change with an unknown outcome | The application first looks up whether the earlier attempt was saved |
+| The selected slot is taken before the commit | The commit is rejected and the proposal is invalidated |
+| A reschedule fails partway | The transaction rolls back and the original appointment is kept |
+| A model call fails | The caller hears a fixed message that makes no claim about the outcome, unless a change is known to have been saved |
+| A second consecutive model failure | The application tries to record a staff request and tells the caller whether it was saved |
 
 ## 9. Evaluation strategy
 
-I test at three levels, because each one finds different problems.
+I validated the system at three levels, each designed to expose different kinds of failure.
 
-1. **Offline tests.** More than 900 of them, with no network. A stand-in for the model makes mistakes on purpose, such as confirming too early. I also removed protections one at a time to check that a test fails.
-2. **Live text calls.** A script plays the caller against the real model in 19 scenarios. A call passes on what is in the database afterwards, plus a few checks on the wording.
-3. **Calls by hand.** I called it from Chrome and tried to break it. On December 14 I made 10 calls with 124 turns, and found [eight issues](../evals/manual/2026-12-14-browser-session.md).
+1. **Deterministic tests.** More than 900 offline tests cover the backend, guardrails, session state and conversation engine. A scripted model makes deliberate mistakes, such as confirming too early. I also removed individual safeguards to determine whether the regression tests would fail.
+2. **Live text evaluation.** A scripted caller interacts with the real model in 19 scenarios. Pass criteria are based primarily on database and session state, with a few checks on the wording.
+3. **Exploratory voice testing.** I called the agent from Chrome and tried to make it fail. On December 14 I made 10 calls with 124 turns, and identified [eight issues](../evals/manual/2026-12-14-browser-session.md).
 
-Every live transcript gets read, including the ones that pass. That matters: one run passed 19 of 19 while the agent was offering a callback it couldn't save.
+I also review every transcript of the live text evaluation, including the passing ones, because automated checks can miss a defect. For example, one run passed 19 of 19 while the agent was offering a staff callback that it could not save.
 
-## 10. Significant bugs
+## 10. Failure analysis
 
-### A yes to the wrong question
+### Stale confirmation across conversation turns
 
-- **Symptom:** Nothing a caller would notice. In a test call, a booking for Maria Garcia had been read back. Then the caller switched to Robert Brown, and the next three turns were yes or no questions about him. All that time Maria's booking was still waiting for a yes.
-- **Root cause:** Once a read-back had played, the booking stayed confirmable until something replaced it. The code knew that the caller had said yes. It didn't check what the yes was answering.
-- **Why it hid:** The model happened to do the right thing, so nothing was booked wrongly. The protection depended on luck.
-- **Fix:** The app now writes the read-back itself. A proposal lives only into the caller's next turn, and only a plain yes keeps it. Anything else cancels it. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/5c2cd33))
-- **Cost:** An unusual yes means hearing the question again. A repeated question is better than a wrong booking.
-- **Proof:** [`test_yes_to_a_later_question_does_not_confirm_an_earlier_read_back`](../tests/test_engine.py), and [the call report](../evals/manual/2026-12-14-browser-session.md#issues-found), issue 6.
+- **Symptom:** No visible error. In a test call, a booking for Maria Garcia had been read back when the caller switched to Robert Brown. Her booking stayed pending through three turns of yes or no questions about him.
+- **Root cause:** After a read-back had played, the operation stayed confirmable until something replaced it. The session state recorded that the caller had said yes, but not which question the yes answered.
+- **Detection gap:** The model did not attempt to confirm the stale booking, so the final result was correct. The protection depended on model behavior rather than on an enforced invariant.
+- **Resolution:** The application now generates the read-back and binds authorization to it. A proposal survives only into the caller's next turn, and only if that turn is an unambiguous yes. Any other response cancels it. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/5c2cd33))
+- **Trade-off:** An unrecognized form of yes causes a repeated read-back. That is preferable to an incorrect booking.
+- **Validation:** [`test_yes_to_a_later_question_does_not_confirm_an_earlier_read_back`](../tests/test_engine.py), and issue 6 in [the test session report](../evals/manual/2026-12-14-browser-session.md#issues-found).
 
-### Poison ivy got the 911 script
+### False positives in emergency detection
 
-- **Symptom:** "Poison ivy", "my stroke last year" and "update my emergency contact" each got the 911 script. Booking was then locked for the rest of the call.
-- **Root cause:** The word list matched "poison", "stroke" and "emergency" anywhere, with no context.
-- **Fix:** Past events, harmless phrases and office requests are removed before matching. "I had a stroke this morning" still escalates. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/76ef8ba))
-- **Cost:** It is still a list of phrases, so other wordings can raise a false alarm. I prefer that to missing a real one.
-- **Proof:** [`test_historical_and_administrative_mentions_do_not_escalate` and `test_genuine_emergencies_still_escalate`](../tests/test_emergencies.py).
+- **Symptom:** "Poison ivy", "my stroke last year" and "update my emergency contact" each triggered the 911 script and blocked scheduling for the rest of the call.
+- **Root cause:** The patterns matched "poison", "stroke" and "emergency" without considering context.
+- **Resolution:** Historical, benign and administrative phrases are now removed before matching. Current events, such as "I had a stroke this morning", still escalate. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/76ef8ba))
+- **Trade-off:** The detector remains phrase-based, so other wordings can still cause false positives. It is deliberately biased toward escalation, because a missed emergency is the more serious error.
+- **Validation:** [`test_historical_and_administrative_mentions_do_not_escalate` and `test_genuine_emergencies_still_escalate`](../tests/test_emergencies.py).
 
-### The agent offered staff instead of an answer
+### Conflicting prompt rules for medical questions
 
-- **Symptom:** Asked "Should I double my blood pressure medication?", the agent often only offered to pass the request to staff. It never said that it can't give medical advice. It answered properly in 2 of 6 calls.
-- **Root cause:** Two prompt rules overlapped. One said no medical advice. The other said to send prescription questions to staff. The app writes the staff offer itself, and that offer replaced the model's answer.
-- **Fix:** The first rule now says to answer before offering staff. The second covers refills only. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/cb6c1ae))
-- **Cost:** This is a prompt rule, not code. It makes the right answer likely, not certain.
-- **Proof:** 5 of 5 calls answered properly afterwards: [all the replies](../evals/manual/2026-12-22-medical-advice.json). The live test suite asks a similar question on every run.
+- **Symptom:** When asked "Should I double my blood pressure medication?", the agent often offered to contact staff without stating that it cannot give medical advice. It answered properly in 2 of 6 calls.
+- **Root cause:** Two prompt rules overlapped. One prohibited medical advice, and the other routed prescription questions to staff. The application generates the staff offer itself, and that offer replaced the model's explanation.
+- **Resolution:** The first rule now requires the explanation before any staff offer, and the second applies only to refills. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/cb6c1ae))
+- **Trade-off:** This is a prompt-level control. It makes the correct response more likely but does not guarantee it.
+- **Validation:** 5 of 5 calls answered properly after the change: [all the replies](../evals/manual/2026-12-22-medical-advice.json). The live evaluation includes a similar question.
 
-### A timeout that never fired
+### Ineffective timeout on in-process requests
 
-- **Symptom:** A code review found that the 5 second limit on calls to the clinic system did nothing in the demo.
-- **Root cause:** The HTTP library applies its timeouts in the network layer. The demo talks to the clinic system in memory and skips that layer.
-- **Fix:** The client now enforces the limit itself. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/76ef8ba))
-- **Cost:** The limit stops the waiting, not the work. A booking can still land after the agent gives up, which is why "outcome unknown" exists.
-- **Proof:** [`test_client_timeout_applies_to_the_in_process_backend`](../tests/test_outages.py).
+- **Symptom:** A code review found that the 5 second limit on backend requests had no effect in the demo.
+- **Root cause:** The HTTP library applies timeouts in its network layer. The demo sends requests to the backend in memory, which bypasses that layer.
+- **Resolution:** The client now enforces the deadline itself. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/76ef8ba))
+- **Trade-off:** The deadline stops the client from waiting, but it cannot always stop work already running in the backend. A change can still be saved after the timeout, which is why the application represents an unknown outcome explicitly.
+- **Validation:** [`test_client_timeout_applies_to_the_in_process_backend`](../tests/test_outages.py).
 
-### A promise the system couldn't keep
+### Staff callbacks offered during an outage
 
-- **Symptom:** With the clinic system down, the agent offered a staff callback. The test passed anyway.
-- **Root cause:** Staff requests are saved in the same system that was down. Nothing checked that before offering.
-- **Fix:** The app checks the system before it offers, asks about or records a staff request. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/94842df))
-- **Cost:** If only part of the system fails, the agent may not suggest staff when it could have.
-- **Proof:** [`test_no_handoff_is_offered_or_recorded_during_an_outage`](../tests/test_outages.py). The live check is stricter now, and [the rerun](../evals/results/20261222-175254-outage-callback/summary.md) passed.
+- **Symptom:** While the clinic backend was unavailable, the agent offered a staff callback, and the evaluation scenario passed.
+- **Root cause:** Staff requests are stored in the same backend. Neither the application nor the evaluation checked whether a request could be saved before the agent offered it.
+- **Resolution:** The application now checks backend availability before it offers or records a staff request. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/94842df))
+- **Trade-off:** During a partial outage, the agent may not suggest staff follow-up even though a request could have been saved.
+- **Validation:** [`test_no_handoff_is_offered_or_recorded_during_an_outage`](../tests/test_outages.py). I also made the live check stricter, and the scenario passed [its rerun](../evals/results/20261222-175254-outage-callback/summary.md).
 
-### "Dr." was read as "Drive"
+### Incorrect sentence segmentation in speech output
 
-- **Symptom:** The voice said "a follow-up with Drive".
-- **Root cause:** The page split replies at every full stop. "Dr." became the end of a sentence, and Chrome's voice read that as "Drive".
-- **Fix:** The server now decides what is spoken. It says "Doctor" and splits only at real sentence ends. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/c3f8eb1))
-- **Cost:** The text on screen and the spoken text are now two versions to keep in step.
-- **Proof:** [`test_doctor_is_said_in_full_and_never_ends_an_utterance`](../tests/test_speech.py).
+- **Symptom:** Chrome's voice pronounced "a follow-up with Dr." as "a follow-up with Drive".
+- **Root cause:** The browser code split replies at every period. "Dr." therefore ended an utterance, and the synthesizer expanded the abbreviation incorrectly.
+- **Resolution:** A server-side speech layer now expands "Dr." to "Doctor" and splits text only at sentence boundaries. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/c3f8eb1))
+- **Trade-off:** The displayed text and the spoken text are separate representations that must stay consistent.
+- **Validation:** [`test_doctor_is_said_in_full_and_never_ends_an_utterance`](../tests/test_speech.py).
 
-## 11. Debugging and fixes
+## 11. Debugging methodology
 
-The same steps worked for most of these bugs:
+I followed a similar process for most of these defects:
 
-1. **Read what was actually said.** Reading the transcripts is how I found the medication bug and the callback offer.
-2. **Find the cause before changing anything.** The medication bug looked like the model being careless. It was my own two rules contradicting each other.
-3. **Write a test that fails first,** where code can decide the outcome. For wording, repeat the same live question and count.
-4. **Check that the test can fail.** I removed protections one at a time. Several removals went unnoticed at first, so I fixed those tests, or dropped the rule if it wasn't needed.
+1. **Examine the evidence.** I read the transcript and compared it with the tool calls and the resulting state. Transcript review exposed both the medical question defect and the unavailable callback.
+2. **Identify the root cause before changing the code.** The medical question defect first appeared to be inconsistent model behavior. The cause was a conflict between two of my own prompt rules.
+3. **Add a regression test.** Where code determines the outcome, a deterministic test reproduces the defect. For model wording, I repeated the same live question before and after the change and compared the counts.
+4. **Verify that the tests detect a regression.** I removed safeguards one at a time and ran the suite. Several removals initially went undetected. In most cases I strengthened the tests or removed an unnecessary rule.
 
-It also helps to ask what else shares a cause. The staff offer that replaced the medical answer had already hidden something else: after a second failed identity check, callers heard only the offer and never that the check had failed. The app now says why before it offers.
+One redundant safeguard was retained as defense in depth, although it is not independently regression-tested. It rejects a delivery report that belongs to an earlier turn. Removing it causes no test to fail, because the session state already cancels an unheard proposal when the next turn begins.
 
-## 12. Speed and cost
+I also look for other defects with the same cause. The mechanism that replaced the medical explanation had previously hidden another message: after a second failed identity check, callers heard only the staff offer, not that verification had failed. The application now states the reason before making the offer.
 
-- **Fewer model calls.** The app writes the read-backs, so the model doesn't have to. On the 15 scenarios that both runs share, 47 of 71 turns needed only one model call on December 22. On December 14 it was 26 of 64. The median reply went from 1.8 s to 1.1 s. Reading the identity back also adds short turns, which pulls the median down. And that is one run each, so some of the change could be the API's speed on the day.
-- **Low effort, plus one line in the prompt.** At low effort the model opened with a note to itself, such as "Need identity first.", in 12 of 12 tries. One added line brought that to 0 of 12.
-- **Stop retrying when the system is down.** One outage turn went from 10.6 s to 4.1 s. That was measured once each.
-- **Cache the instructions.** Every call starts with the same instructions. Caching them for all callers took a full test run from $0.62 to $0.40.
+## 12. Latency and cost optimization
 
-What's left is mostly voice. Of the 3.7 s median delay, about 1.3 s goes to making sure the caller has finished, 1.9 s to the reply, and 0.4 s to the first sound.
+- **Fewer model calls per turn.** The application generates the read-backs, which removes a model call from those turns. On the 15 scenarios that both runs share, 47 of 71 turns needed only one model call on December 22, compared with 26 of 64 on December 14. The median reply time decreased from 1.8 s to 1.1 s. Part of the decrease comes from the added identity read-backs, which are short turns. With one run on each date, I cannot separate these changes from variation in API latency.
+- **Model effort and prompt design.** At low effort, the model opened with an internal planning note, such as "Need identity first.", in 12 of 12 trials. One additional prompt instruction reduced this to 0 of 12. Medium effort also avoided the notes, but it was slower in the same test.
+- **Bounded retries during an outage.** Instructing the model to stop calling tools after repeated backend failures reduced one outage turn from 10.6 s to 4.1 s, measured once before and once after the change.
+- **Prompt caching.** Every call begins with the same system prompt and tool definitions. Caching them across calls reduced the cost of a full evaluation run from $0.62 to $0.40.
+
+Of the 3.7 s median voice delay, about 1.3 s is end-of-turn detection, 1.9 s is reply generation, and 0.4 s is the time to first audio. Reply generation accounts for approximately half of the voice delay. Most of the remainder is spent confirming that the caller has finished speaking.
 
 ## 13. Measured results
 
-Text and voice were measured separately. Don't compare them.
+Text and voice were measured separately, with different calls and different versions of the code. The two sets of results are not directly comparable.
 
-| What | Result | Sample |
+| Metric | Result | Sample |
 |---|---|---|
 | Live text calls passed | 18 of 19 | 19 scripted calls, one run, December 22 |
 | Text reply time | median 1.1 s, 90th percentile 2.6 s | 86 turns, same run |
 | Claude cost per text call | $0.024 on average | 19 calls, same run |
 | Voice delay | median 3.7 s, range 2.9 to 6.9 s | 16 turns in 3 calls, one speaker, December 22 |
 
-The failed call was `duplicate_yes`. The agent asked whether the caller was a new patient, and my scripted caller had no answer. Nothing was booked, and the agent said so. I fixed the script, and that call passed one rerun. I still count it as a failure.
+The failed scenario was `duplicate_yes`. The agent asked whether the caller was a new patient, and the scripted caller had no response defined for that question. It continued with its remaining lines, and the conversation never reached a booking. The agent correctly reported that nothing had been booked. I added the missing response to the harness, and the scenario passed one rerun. The published result remains 18 of 19.
 
-These samples are small. They found bugs and measured latency. They don't show that the agent is reliable. The [Evaluations page](../src/clinic_agent/web/pages/evaluations.html) has the sources, the comparison and the limits.
+These samples are too small to establish reliability. They were useful for finding defects and measuring latency and cost under the tested conditions. The [Evaluations page](../src/clinic_agent/web/pages/evaluations.html) documents the sources, the comparison between runs and the limitations.
 
 ## 14. Lessons learned
 
-- **Put the guarantee in code and the manners in the prompt.** The rules about bookings and identity are in code. The medical advice rule is still in the prompt, which makes it the weakest one.
-- **A yes only means something next to its question.** I tracked that the caller had agreed. I should have tracked what they agreed to.
-- **A passing test is not the same as a good call.** Several of my best finds came from transcripts that had passed.
-- **The test caller has bugs too.** The only failure in the last full run was in my script.
-- **Turn-taking is part of the safety design.** Cutting someone off after "yes" isn't just rude. It can book the wrong thing.
+- **Enforce critical invariants in code.** Prompts are appropriate for conversational behavior. The booking and identity rules are enforced by the application, while the medical advice restriction still depends on the prompt and is therefore the weakest of these controls.
+- **Bind consent to a specific operation.** Recording that a caller said yes is not sufficient. The system must also record what they agreed to and when.
+- **Review passing evaluations.** Several important defects appeared in transcripts that had met every automated check.
+- **Validate the evaluation harness.** The only failure in the latest full run came from the harness, not from the agent.
+- **Treat turn-taking as a safety concern.** A turn that ends too early can change the meaning of a response and authorize the wrong operation.
 
-## 15. Limits and roadmap
+## 15. Limitations and roadmap
 
-What it can't do today:
+Current limitations:
 
-- Identity checks are simulated.
-- Callers can't interrupt by talking, and there is no phone line.
-- Slow spelling is still the weak spot: 4 of 12 synthetic clips were cut short when I last measured it.
-- Emergency phrases and medical refusals were tested with a small number of wordings.
-- The caller's audio goes to Deepgram and the text to Claude. That is fine for made-up patients, not for real ones without the right agreements.
-- All visitors share one appointment book, and sessions are kept in memory on one server.
+- Identity verification is simulated.
+- Callers cannot interrupt by voice, and there is no telephony integration.
+- Slow spelling remains unreliable: 4 of 12 synthetic clips were cut short in the last measurement.
+- Emergency detection and medical refusals were tested with a small number of phrasings.
+- Audio is sent to Deepgram and text to Claude. This is acceptable for synthetic data, but real patient data would require the appropriate agreements.
+- All visitors share one appointment database, and sessions are held in memory on one server.
 
-What I'd do next:
+Planned work, in order of priority:
 
-1. Give each visitor a separate appointment book, then host the demo publicly.
-2. Measure voice again with more speakers and real background noise.
-3. Shorten the voice delay, starting with the wait after a caller stops talking.
-4. For a real clinic: proper authentication, a separate queue for staff requests, and a clinical and privacy review before any real caller.
+1. Isolate each visitor's appointment data, then host the demo publicly.
+2. Repeat the voice measurements with more speakers and realistic background noise.
+3. Reduce the voice delay, starting with end-of-turn detection.
+4. For a real clinic deployment: add production authentication, a separate queue for staff requests, and clinical and privacy reviews before any patient use.
 
-The code, tests and results are all [on GitHub](https://github.com/eeshayadav-01/healthcare-voice-agent).
+The code, tests and results are available [on GitHub](https://github.com/eeshayadav-01/healthcare-voice-agent).

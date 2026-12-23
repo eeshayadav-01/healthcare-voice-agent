@@ -10,20 +10,19 @@ script before the model is involved.
 > simulated (name + date of birth); that is not real authentication. The
 > system is not HIPAA-compliant and is not medically validated.
 
-The core idea: **the LLM proposes, the application decides.** Claude
-(`claude-opus-5-5`) runs the conversation and chooses the tools; code
-enforces the things that must never go wrong: verifying identity before
-access, reading changes back and getting an explicit yes from the caller,
-no double bookings, no claimed success that didn't happen, and an
-immediate 911/988 escalation.
+The core design principle: **the LLM proposes, the application decides.** Claude
+(`claude-opus-5-5`) manages the conversation and requests tools. Application
+code enforces the critical invariants: identity verification before access,
+explicit consent to a validated read-back, transactional integrity (no double
+bookings), truthful outcome reporting, and deterministic 911/988 escalation.
 
 | | |
 |---|---|
 | Deterministic tests | 925, no API key and no network (`uv run pytest`) |
 | Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Live voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
-| Case study | [docs/CASE_STUDY.md](docs/CASE_STUDY.md): the decisions, the bugs, the results and the limits |
-| Decision records | [docs/adr](docs/adr/README.md): twelve decisions, why, and what each one costs |
+| Case study | [docs/CASE_STUDY.md](docs/CASE_STUDY.md): design decisions, failure analysis, measured results and limitations |
+| Decision records | [docs/adr](docs/adr/README.md): the context, alternatives and trade-offs of twelve decisions |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
 
 ## Architecture
@@ -53,7 +52,7 @@ flowchart LR
     L -.-> D
 ```
 
-How a booking goes through:
+Lifecycle of a booking:
 
 1. The caller gives their name and DOB and the agent calls `verify_patient`,
    which only **proposes** the check. The app (not the model) reads the name
@@ -110,9 +109,9 @@ uv run uvicorn --factory clinic_agent.web.server:create_web_app --port 8080
 # open http://localhost:8080 and press "Start call"
 ```
 
-Just talk: the agent listens again after each reply. Mute with the button or
+Speak normally: the agent listens again after each reply. Mute with the button or
 Space, interrupt with the Interrupt button or Esc, or type instead. The
-start page also has twelve guided calls, with what to say and what should happen. The
+start page also has twelve guided calls, with suggested lines and the expected behavior. The
 engineering inspector shows a timeline of the call, tool calls, voice delay, cost and session state,
 and has a switch that simulates a clinic-system outage. When the call ends you
 get a summary from the server's own record. With `CLINIC_ENABLE_ADMIN=true` the
@@ -120,8 +119,8 @@ start page also has a button that resets the demo data. The session API's `/faul
 takes `"mode": "lose_response"` (the backend writes, then the response is
 lost) or `"slow"` (no answer before the 5 s timeout).
 
-The app also serves `/architecture` (a diagram, the life of one voice turn, and a card for
-each component), `/evaluations` (every result with its date, sample and limits) and
+The app also serves `/architecture` (a system diagram, the lifecycle of an appointment change, and each
+component), `/evaluations` (every result with its date, sample and limits) and
 `/case-study` (the text of `docs/CASE_STUDY.md`).
 
 **Text CLI** (same engine):
@@ -177,7 +176,7 @@ uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; lo
 The deterministic suite covers the backend (including concurrent double-
 booking attempts and a forced failure in the middle of a reschedule), the
 executor's safety rules, and the engine driven by a scripted "model" that
-makes mistakes on purpose (confirming too early, confirming twice, timing
+makes deliberate mistakes (confirming too early, confirming twice, timing
 out). The browser's own voice logic is tested with Node's built-in runner,
 called from pytest (skipped if Node isn't installed). Deepgram is replaced
 by a fake, so no test uses the network.
@@ -195,13 +194,12 @@ Latest live text run, 2026-12-22 (measured; details and every transcript in
 
 | | |
 |---|---|
-| Scenarios passed | 18/19. The failure was the test script's: the scripted caller couldn't answer a question the agent asked. Fixed, and passed one rerun |
+| Scenarios passed | 18/19. The failure was traced to the evaluation harness: the scripted caller had no response defined for a question the agent asked. After the fix, the scenario passed one rerun |
 | Cost | $0.46 for the run, $0.024 per conversation on average |
 | Latency per caller turn (engine, text in to text out) | median 1.1 s, p90 2.6 s |
 | Latency per model call | median 0.9 s, p90 1.5 s |
 
-Voice is slower, because it adds hearing the caller, waiting in case they go on,
-and speaking: median 3.7 s over 16 spoken turns in 3 calls, by one speaker.
+Voice adds speech recognition, end-of-turn detection and speech synthesis: median 3.7 s over 16 spoken turns in 3 calls, by one speaker.
 
 The first live evaluation (Dec 14) found four problems the scripted tests could not, each now
 fixed with a regression test: the agent offered to book after a 911

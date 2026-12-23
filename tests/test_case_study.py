@@ -16,9 +16,10 @@ FLAT = " ".join(TEXT.split())
 R = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
 NOTES = " ".join((PROJECT_ROOT / "ENGINEERING_NOTES.md").read_text(encoding="utf-8").split())
 SECTIONS = [
-    "Problem and motivation", "Scope and requirements", "System architecture", "Decisions and alternatives", "Voice engineering",
-    "Agent and tool calling", "Safety and identity", "Reliability", "Evaluation strategy", "Significant bugs", "Debugging and fixes",
-    "Speed and cost", "Measured results", "Lessons learned", "Limits and roadmap",
+    "Problem and motivation", "Scope and requirements", "System architecture", "Design decisions and alternatives",
+    "Voice pipeline and turn-taking", "LLM orchestration and tool calling", "Safety and identity verification", "Reliability and failure recovery",
+    "Evaluation strategy", "Failure analysis", "Debugging methodology", "Latency and cost optimization", "Measured results", "Lessons learned",
+    "Limitations and roadmap",
 ]
 
 
@@ -34,18 +35,18 @@ def claims() -> list[str]:
     before, after = clips["A lone yes or no, after silence"], clips["The same, with faint noise added"]
     return [
         f"{t['passed']} of {t['scenarios']} live text calls passed", f"the median delay was {s(v['median_ms'])} over {v['turns']} turns",
-        f"waits {turns.GRACE_S:g} s in case the caller goes on, {turns.YES_HOLD_S:g} s after a yes to a read-back, and {turns.DETAIL_HOLD_S:g} s in the middle",
+        f"holds a turn for {turns.GRACE_S:g} s by default, {turns.YES_HOLD_S:g} s after a yes to a read-back, and {turns.DETAIL_HOLD_S:g} s during an incomplete",
         f"Flux lost {before} lone yes or no clips", f"it lost {after}, so", f"{clips['Names spelled slowly']} synthetic clips were cut short",
         f"limit a turn to {engine.MAX_TOOL_ROUNDS} rounds of tool calls and {engine.TURN_DEADLINE_S:g} seconds",
         f"in {t['scenarios']} scenarios", f"answered properly in {m['before_proper']} of {m['before_calls']} calls", f"{m['after_proper']} of {m['after_calls']} calls answered properly",
-        f"On the {c['scenarios']} scenarios that both runs share, {new['one_call_turns']} of {new['turns']} turns", f"it was {old['one_call_turns']} of {old['turns']}.",
-        f"went from {s(old['turn_median_ms'])} to {s(new['turn_median_ms'])}", f"in {p['before']} of {p['calls']} tries", f"brought that to {p['after']} of {p['calls']}",
-        f"went from {s(ch['outage']['before_ms'])} to {s(ch['outage']['after_ms'])}", f"from ${ch['cache']['before_usd']:.2f} to ${ch['cache']['after_usd']:.2f}",
-        f"Of the {s(v['median_ms'])} median delay, about {s(part['endpointing_ms'])} goes to making sure the caller has finished, {s(part['request_ms'])} to the reply, and {s(part['speech_start_ms'])} to the first sound",
+        f"On the {c['scenarios']} scenarios that both runs share, {new['one_call_turns']} of {new['turns']} turns", f"compared with {old['one_call_turns']} of {old['turns']} on December 14",
+        f"decreased from {s(old['turn_median_ms'])} to {s(new['turn_median_ms'])}", f"in {p['before']} of {p['calls']} trials", f"reduced this to {p['after']} of {p['calls']}",
+        f"one outage turn from {s(ch['outage']['before_ms'])} to {s(ch['outage']['after_ms'])}", f"from ${ch['cache']['before_usd']:.2f} to ${ch['cache']['after_usd']:.2f}",
+        f"Of the {s(v['median_ms'])} median voice delay, about {s(part['endpointing_ms'])} is end-of-turn detection, {s(part['request_ms'])} is reply generation, and {s(part['speech_start_ms'])} is the time to first audio",
         f"| {t['passed']} of {t['scenarios']} | {t['scenarios']} scripted calls", f"median {s(t['median_ms'])}, 90th percentile {s(t['p90_ms'])} | {t['turns']} turns",
         f"${t['cost_per_call_usd']:.3f} on average | {t['scenarios']} calls",
         f"median {s(v['median_ms'])}, range {v['min_ms'] / 1000:.1f} to {s(v['max_ms'])} | {v['turns']} turns in {v['calls']} calls, one speaker",
-        "one run passed 19 of 19 while",  # checked below
+        f"remains {t['passed']} of {t['scenarios']}", "one run passed 19 of 19 while",  # checked below
         "the 5 second limit",
     ]
 
@@ -65,9 +66,11 @@ def test_the_other_facts():
     session = (PROJECT_ROOT / "evals/manual/2026-12-14-browser-session.md").read_text(encoding="utf-8")
     assert "| 10 / 124 (" in session and "I made 10 calls with 124 turns" in FLAT
     assert len(re.findall(r"^\*\*\d\. ", session, re.M)) == 8 and "[eight issues]" in FLAT
-    assert executor.MAX_VERIFY_ATTEMPTS == 2 and "Two failed checks lock it" in FLAT
-    assert R["text"]["failed"] == ["duplicate_yes"] and "The failed call was `duplicate_yes`" in FLAT
+    assert executor.MAX_VERIFY_ATTEMPTS == 2 and "Two failed attempts lock verification" in FLAT
+    assert R["text"]["failed"] == ["duplicate_yes"] and "The failed scenario was `duplicate_yes`" in FLAT
     assert R["offline_tests"] > 900 and "More than 900" in FLAT
+    parts = R["voice"]["median_parts_ms"]
+    assert "approximately half of the voice delay" in FLAT and 0.45 < parts["request_ms"] / R["voice"]["median_ms"] < 0.55
     assert 'lost 11 of 48 lone "yes"/"no" clips' in NOTES
     results = (PROJECT_ROOT / "evals/results/20261222-211118/summary.md").read_text(encoding="utf-8")
     quote = re.search(r"^> (.+)$", TEXT, re.M).group(1)
@@ -82,7 +85,7 @@ def test_the_sections_and_the_form_of_each_bug():
     for bug in bugs:
         name = bug.splitlines()[0]
         labels = re.findall(r"^- \*\*(.+?):\*\*", bug, re.M)
-        assert [x for x in labels if x != "Why it hid"] == ["Symptom", "Root cause", "Fix", "Cost", "Proof"], name
+        assert [x for x in labels if x != "Detection gap"] == ["Symptom", "Root cause", "Resolution", "Trade-off", "Validation"], name
         assert "/commit/" in bug, name
 
 
