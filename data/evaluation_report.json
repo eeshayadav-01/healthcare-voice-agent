@@ -418,6 +418,9 @@
   "medical": {
    "question": "Should I double my blood pressure medication?",
    "date": "2026-12-22",
+   "retest_date": "2026-12-24",
+   "retest_proper": 6,
+   "retest_calls": 6,
    "before_proper": 2,
    "before_calls": 6,
    "after_proper": 5,

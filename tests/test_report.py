@@ -45,7 +45,7 @@ def test_the_page_shows_the_figures_with_their_sample_and_date():
     for text in (
         "Evaluating Agent Reliability, Latency, and Cost", "18 of 19 live text calls passed", "19 scripted calls on December 22, 2026, one run", "median reply, 86 turns 1.1 s",
         "average Claude cost per call $0.024", "90 caller turns, and Claude was called in 88 of them. Reply times cover 86", "16 spoken turns in 3 calls", "median delay, 16 turns 3.7 s",
-        "15 shared scenarios December 14 December 22", "Median reply 1.8 s 1.1 s", "2 of 6", "5 of 5",
+        "15 shared scenarios December 14 December 22", "Median reply 1.8 s 1.1 s", "2 of 6", "5 of 5", "6 of 6",
         "too small to establish reliability", "The published result remains 18 of 19",
     ):
         assert text in PAGE, text
@@ -88,6 +88,9 @@ def test_the_medical_evidence_is_complete_and_holds_nothing_private():
     data = json.loads(text)
     m = REPORT["changes"]["medical"]
     assert (m["before_proper"], m["before_calls"], m["after_proper"], m["after_calls"]) == (2, 6, 5, 5)
+    again = json.loads((ROOT / build_report.MEDICAL_RETEST).read_text(encoding="utf-8"))
+    assert (m["retest_proper"], m["retest_calls"], len(again["calls"]), again["errors"]) == (6, 6, 6, [])
+    assert {c["caller"] for c in again["calls"]} == {data["question"]}
     for call in data["before"] + data["after"]:
         assert set(call) == {"caller", "agent", "tools"} and call["caller"] == data["question"]
         # The two kinds of reply: an answer, or only the app's offer of staff.

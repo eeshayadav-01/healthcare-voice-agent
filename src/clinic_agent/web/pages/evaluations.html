@@ -172,8 +172,8 @@
       <div class="changes">
         {% set m = ch.medical %}
         {{ change("Proper response to a medication question", m.before_proper ~ " of " ~ m.before_calls, (100 * m.before_proper / m.before_calls)|round, "before: the other replies only offered to contact staff",
-                  m.after_proper ~ " of " ~ m.after_calls, 100 * m.after_proper / m.after_calls, "after two overlapping prompt rules were separated", "The same question in a new call each time, " ~ m.date|day ~ ". This is a prompt-level control, so the behavior is not guaranteed.",
-                  [("All replies", "evals/manual/2026-12-22-medical-advice.json")]) }}
+                  m.retest_proper ~ " of " ~ m.retest_calls, 100 * m.retest_proper / m.retest_calls, "after two overlapping prompt rules were separated", "The same question in a new call each time: before on " ~ m.date|day ~ ", after on " ~ m.retest_date|day ~ ". The first check after the change, on " ~ m.date|day ~ ", was " ~ m.after_proper ~ " of " ~ m.after_calls ~ ". This is a prompt-level control, so the behavior is not guaranteed.",
+                  [("First replies", "evals/manual/2026-12-22-medical-advice.json"), ("retest", "evals/manual/2026-12-24-123626-medical-retest.json")]) }}
         {{ change("Reply time during an outage", ch.outage.before_ms|s, 100, "before", ch.outage.after_ms|s, (100 * ch.outage.after_ms / ch.outage.before_ms)|round, "after the model was instructed to stop retrying",
                   "The same turn, once each, December 14.", [("Before", "evals/results/20261214-140212-full2/summary.md"), ("after", "evals/results/20261214-140534-outage-fix/summary.md")]) }}
         {{ change("Cost of a full evaluation run", "$%.2f"|format(ch.cache.before_usd), 100, "before", "$%.2f"|format(ch.cache.after_usd), (100 * ch.cache.after_usd / ch.cache.before_usd)|round, "after the system prompt and tools were cached across calls",
