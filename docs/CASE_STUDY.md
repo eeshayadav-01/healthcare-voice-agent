@@ -136,7 +136,7 @@ Each change therefore carries an idempotency key. If the backend receives the sa
 
 I validated the system at four levels, each designed to expose different kinds of failure.
 
-1. **Deterministic tests.** 1,286 offline tests cover the backend, guardrails, session state and conversation engine. A scripted model makes deliberate mistakes, such as confirming too early. I also removed individual safeguards to determine whether the regression tests would fail.
+1. **Deterministic tests.** 1,314 offline tests cover the backend, guardrails, session state and conversation engine. A scripted model makes deliberate mistakes, such as confirming too early. I also removed individual safeguards to determine whether the regression tests would fail.
 2. **Live text evaluation.** A scripted caller interacts with the real model in 19 scenarios. Pass criteria are based primarily on database and session state, with a few checks on the wording.
 3. **Exploratory voice testing.** I called the agent from Chrome and tried to make it fail. On December 14 I made 10 calls with 124 turns, and identified [eight issues](../evals/manual/2026-12-14-browser-session.md).
 4. **Live telephone testing.** On December 23 I made five test calls through Twilio, each aimed at one risk: spelling, an interrupted read-back, an emergency, a hang-up and an identity check.

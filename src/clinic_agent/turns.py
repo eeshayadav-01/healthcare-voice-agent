@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 
-from clinic_agent.agent.guardrails import is_affirmation, name_words, spelled_letters
+from clinic_agent.agent.guardrails import is_affirmation, is_farewell, name_words, spelled_letters
 
 DETAIL_HOLD_S = 3.0  # covers a pause of about 2 s between groups of digits or letters
 # Flux sometimes transcribes a lone "no" or a single letter without ever saying
@@ -111,6 +111,8 @@ def hold_seconds(text: str, asked: str, *, confirming: bool) -> float:
     tokens = re.findall(r"\d+|[a-z']+", lowered)
     if not tokens:
         return 0
+    if is_farewell(text):
+        return GRACE_S  # whatever the agent had asked for, this isn't the start of it
     wanted = None if confirming else _asked_for(asked)
     if text.rstrip().endswith("?") and (not wanted or len(tokens) > 4):  # Flux can put one after "b k"
         return GRACE_S

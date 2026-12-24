@@ -17,7 +17,7 @@ caller -> Twilio number -> POST /phone/incoming (signed) -> two-way audio stream
 | Read-backs | Count as heard only when Twilio confirms that playback finished, and only if the caller wasn't speaking across the end. If that is unclear, the agent reads it again at once. After two unclear attempts it withdraws the request and offers to read the details again |
 | Echo | The confirmation questions are worded differently from the website's ("Should I put this through?"), so that an echo of the question can't count as a yes |
 | Interrupting | By speaking, or by pressing any key. The 911 and 988 messages can't be interrupted |
-| Ending | After the agent's goodbye and 5 quiet seconds, after 15 plus 15 seconds of silence, after a staff request, or at a limit |
+| Ending | 1.5 quiet seconds after both have said goodbye, or 3 after the agent alone has, after 15 plus 15 seconds of silence, after a staff request, or at a limit |
 | Limits | 2 phone calls at once, 10 minutes and 60 turns per call, 15 calls an hour and 30 a day per number |
 | Cost | Twilio's price for the longest possible call (about $0.17) is set aside from the daily cap before the call is answered, then corrected to the minutes used |
 | Privacy | Calls are not recorded. Our logs have the last two digits of a number and never what was said. Twilio's own call log keeps full numbers |
