@@ -1,5 +1,7 @@
 {
   "source": "Server log of the five live phone test calls on 2026-12-23 (docs/PHONE.md). One caller, one handset. Numbers, ids and words are left out.",
+  "date": "2026-12-23",
+  "commit": "030fd3f",
   "calls": [
     {
       "call": "booking",
@@ -8,6 +10,9 @@
       "turns": 18,
       "estimated_usd": 0.2536,
       "response_gap_ms": [2380, 2717, 4236, 2255, 5087, 2950, 2917, 6464, 5280, 2688, 2924, 3396, 6210, 3380, 3344, 2378, 3660, 2006],
+      "endpointing_ms": [1120, 1760, 3440, 1520, 2960, 1280, 1280, 4320, 3920, 1280, 1040, 1120, 3280, 1360, 1040, 1120, 1600, 1040],
+      "request_ms": [852, 605, 601, 533, 1903, 1313, 1243, 1802, 1152, 1198, 1725, 2063, 2472, 1801, 2118, 1005, 1850, 623],
+      "speech_start_ms": [408, 352, 195, 202, 224, 357, 394, 342, 208, 210, 159, 213, 458, 219, 186, 253, 210, 343],
       "read_backs": ["register", "register", "handoff", "register", "book"],
       "tools": [
         ["register_patient", true],
@@ -27,6 +32,9 @@
       "turns": 6,
       "estimated_usd": 0.0821,
       "response_gap_ms": [2201, 3645, 2047, 2380, 3622, 1890],
+      "endpointing_ms": [1040, 1360, 1120, 1360, 1520, 1120],
+      "request_ms": [1003, 1939, 749, 821, 1763, 549],
+      "speech_start_ms": [158, 346, 178, 199, 339, 221],
       "read_backs": ["verify", "cancel", "cancel", "cancel"],
       "tools": [
         ["verify_patient", true],
@@ -45,6 +53,9 @@
       "turns": 3,
       "estimated_usd": 0.0464,
       "response_gap_ms": [1752, 3819, 2739],
+      "endpointing_ms": [1280, 1440, 1280],
+      "request_ms": [1, 2040, 1270],
+      "speech_start_ms": [471, 339, 189],
       "read_backs": [],
       "tools": []
     },
@@ -55,6 +66,9 @@
       "turns": 7,
       "estimated_usd": 0.1027,
       "response_gap_ms": [2519, 2525, 3319, 3051, 2628, 3623, 2452],
+      "endpointing_ms": [960, 960, 1680, 960, 1760, 1040, 1120],
+      "request_ms": [1082, 1213, 1296, 1742, 579, 2382, 922],
+      "speech_start_ms": [477, 352, 343, 349, 289, 201, 410],
       "read_backs": ["verify", "verify", "reschedule"],
       "tools": [
         ["verify_patient", true],
@@ -72,6 +86,9 @@
       "turns": 8,
       "estimated_usd": 0.0901,
       "response_gap_ms": [2433, 3996, 4032, 3848, 2365, 4374, 1705, 2369],
+      "endpointing_ms": [1280, 1600, 3200, 3040, 1040, 1680, 480, 1200],
+      "request_ms": [950, 2192, 649, 592, 1126, 2260, 641, 748],
+      "speech_start_ms": [203, 204, 183, 216, 199, 434, 584, 421],
       "read_backs": ["verify", "verify"],
       "tools": [
         ["verify_patient", true],

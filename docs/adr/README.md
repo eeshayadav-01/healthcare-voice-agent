@@ -7,7 +7,7 @@ The records distinguish between two sources of reasoning:
 - **Documented during development:** the reason was recorded in the notes, the code or a commit when the decision was made.
 - **Retrospective:** the decision was made during development, but its reasoning was written later from the implementation.
 
-The records themselves were written on December 22, 2026. They are based on the design log in [`ENGINEERING_NOTES.md`](../../ENGINEERING_NOTES.md).
+Records 1 to 12 were written on December 22, 2026, and records 13 and 14 on December 23. They are based on the design log in [`ENGINEERING_NOTES.md`](../../ENGINEERING_NOTES.md).
 
 | | Decision | Date | Reasoning |
 |---|---|---|---|
@@ -23,3 +23,5 @@ The records themselves were written on December 22, 2026. They are based on the 
 | 10 | [Use SQLite for the mock clinic backend](0010-sqlite.md) | 2026-12-09 | Retrospective |
 | 11 | [Use plain JavaScript without a build step](0011-plain-javascript.md) | 2026-12-14, kept for the new page on 2026-12-22 | Retrospective |
 | 12 | [Evaluate the live model with a deterministic scripted caller](0012-scripted-evaluation.md) | 2026-12-14 | Documented during development |
+| 13 | [Use one call session for browser and telephone calls](0013-one-session-for-both-transports.md) | 2026-12-23 | Documented during development |
+| 14 | [Treat an unclear telephone read-back as not heard](0014-unclear-read-backs-by-telephone.md) | 2026-12-23 | Documented during development |

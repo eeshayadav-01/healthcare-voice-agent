@@ -5,6 +5,7 @@ keeps them, above all around the end of a read-back, where timing decides.
 """
 
 import asyncio
+import contextlib
 import logging
 import math
 import struct
@@ -61,6 +62,16 @@ def quick(monkeypatch):
         monkeypatch.setattr(phone_call, name, seconds)
     monkeypatch.setattr(phone_call, "SPEECH_CHARS_PER_S", 10_000)
     monkeypatch.setattr(listening, "hold_seconds", lambda *_, **__: 0)
+
+
+@contextlib.contextmanager
+def patient():
+    """The real wait for silence while a test sets up its call: on a slow machine, the steps can outlast the short one."""
+    short, phone_call.SILENCE_S = phone_call.SILENCE_S, REAL["SILENCE_S"]
+    try:
+        yield
+    finally:
+        phone_call.SILENCE_S = short
 
 
 class Phone:
@@ -130,14 +141,15 @@ class Phone:
 
     async def propose_cancel(self):
         """Up to the moment the cancellation's read-back starts to play."""
-        await self.played(1)
-        await self.says("Maria Garcia, March 14 1985", [("verify_patient", MARIA_1)])
-        await self.says("yes", self.confirm, "Thanks.")
-        await self.played(3)
-        self.twilio.holding = True
-        said = await self.says("cancel my appointment", [("cancel_appointment", {"appointment_id": 1})])
-        assert said.startswith("To confirm")
-        await self.until(lambda: self.twilio.sent[-1]["event"] == "mark" and self.ear(), "the read-back on its way")
+        with patient():
+            await self.played(1)
+            await self.says("Maria Garcia, March 14 1985", [("verify_patient", MARIA_1)])
+            await self.says("yes", self.confirm, "Thanks.")
+            await self.played(3)
+            self.twilio.holding = True
+            said = await self.says("cancel my appointment", [("cancel_appointment", {"appointment_id": 1})])
+            assert said.startswith("To confirm")
+            await self.until(lambda: self.twilio.sent[-1]["event"] == "mark" and self.ear(), "the read-back on its way")
         self.read_back = self.op
 
     @property
@@ -426,12 +438,13 @@ async def test_a_mark_before_everything_was_sent_does_not_count(dial, conn, deep
 
 async def test_a_read_back_that_breaks_off_is_not_delivered(dial, conn, deepgram):
     phone, before = dial(), booked_count(conn)
-    await phone.played(1)
-    await phone.says("Maria Garcia, March 14 1985", [("verify_patient", MARIA_1)])
-    await phone.says("yes", phone.confirm, "Thanks.")
-    await phone.played(3)
-    deepgram.audio = [b"\xff" * 80, DROP]
-    await phone.says("cancel my appointment", [("cancel_appointment", {"appointment_id": 1})])
+    with patient():
+        await phone.played(1)
+        await phone.says("Maria Garcia, March 14 1985", [("verify_patient", MARIA_1)])
+        await phone.says("yes", phone.confirm, "Thanks.")
+        await phone.played(3)
+        deepgram.audio = [b"\xff" * 80, DROP]
+        await phone.says("cancel my appointment", [("cancel_appointment", {"appointment_id": 1})])
     await phone.over()
     assert booked_count(conn) == before and TROUBLE in phone.call.last_words and NOT_DONE in phone.call.last_words
 

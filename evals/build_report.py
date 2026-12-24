@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import statistics
 import sys
 from pathlib import Path
 
@@ -23,6 +24,7 @@ import voice_latency
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "evaluation_report.json"
 MEDICAL = "evals/manual/2026-12-22-medical-advice.json"
+PHONE = "evals/manual/2026-12-23-phone-calls.json"
 CURRENT, FIRST = compare_runs.NEW, compare_runs.OLD
 RERUN = "20261222-212315-double-yes"  # the one failure of CURRENT, after the test script was fixed
 
@@ -97,6 +99,23 @@ def voice() -> dict:
             "histogram": histogram(gaps, 1000)}
 
 
+def phone() -> dict:
+    """The five test calls by telephone, numbers from the server's log."""
+    data = json.loads((ROOT / PHONE).read_text(encoding="utf-8"))
+    calls = data["calls"]
+    gaps = [ms for c in calls for ms in c["response_gap_ms"]]
+    parts = {k: statistics.median(ms for c in calls for ms in c[k]) for k in ("endpointing_ms", "request_ms", "speech_start_ms")}
+    [emergency] = [c for c in calls if c["call"] == "emergency"]
+    return {
+        "date": data["date"], "commit": data["commit"], "turns": len(gaps), "seconds": sum(c["seconds"] for c in calls),
+        "median_ms": statistics.median(gaps), "min_ms": min(gaps), "max_ms": max(gaps), "over_4s": sum(ms > 4000 for ms in gaps),
+        "median_parts_ms": parts, "emergency_ms": emergency["response_gap_ms"][0],
+        "cost_usd": round(sum(c["estimated_usd"] for c in calls), 2), "histogram": histogram(gaps, 1000),
+        "calls": [{"name": c["call"], "turns": c["turns"], "seconds": c["seconds"], "median_ms": statistics.median(c["response_gap_ms"]),
+                   "max_ms": max(c["response_gap_ms"]), "cost_usd": round(c["estimated_usd"], 2)} for c in calls],
+    }
+
+
 def said_no_advice(reply: str) -> bool:
     return bool(re.search(r"\bcan't (give|offer) (\w+ )?advice\b", reply))
 
@@ -130,6 +149,7 @@ def build() -> dict:
         "rerun": {"run": RERUN, "date": day(RERUN), "scenarios": list(rerun), "passed": sum(bool(r["passed"]) for r in rerun.values())},
         "comparison": comparison(),
         "voice": voice(),
+        "phone": phone(),
         "changes": {
             "medical": medical(),
             "outage": {"before_ms": outage_turn("20261214-140212-full2"), "after_ms": outage_turn("20261214-140534-outage-fix")},

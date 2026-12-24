@@ -2,16 +2,19 @@
 
 [![CI](https://github.com/eeshayadav-01/healthcare-voice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/eeshayadav-01/healthcare-voice-agent/actions/workflows/ci.yml)
 
-**[Try the live demo](https://sunrise-voice-agent.fly.dev)**, by voice in Chrome or by typing. It has a daily
-spending limit, so calls may be closed for the rest of a busy day. Please use made-up details only.
+**[Try the live demo](https://sunrise-voice-agent.fly.dev)**, by voice in Chrome, by typing, or by telephone when the
+page shows a number. It has a daily spending limit, so calls may be closed for the rest of a busy day. Please use made-up details only.
 
 A voice AI receptionist for **Sunrise Family Clinic**, a fictional family
-medicine practice. Callers talk to it in the browser (speech by Deepgram); it books, reschedules
-and cancels appointments, answers clinic questions, and hands off to staff.
+medicine practice. Callers talk to it in the browser or by telephone through Twilio, with speech by Deepgram.
+It books, reschedules and cancels appointments, answers clinic questions, and records requests for staff.
+A live transfer to a person is planned, not implemented.
 It does not give medical advice, and it escalates emergencies with a fixed
-script before the model is involved. It can also answer a phone number through
-Twilio ([docs/PHONE.md](docs/PHONE.md)). That is off by default. Five live test calls
-had a median delay of 2.9 s and no unconfirmed changes, but one spelled name took three read-backs.
+script before the model is involved.
+
+Both transports use the same call session, conversation engine and safety rules. In your own copy, telephone
+support is off until it is configured. It then accepts approved numbers only, unless you make the line public
+([docs/PHONE.md](docs/PHONE.md)).
 
 > **Portfolio project. All data is synthetic.** Identity checks are
 > simulated (name + date of birth); that is not real authentication. The
@@ -25,11 +28,12 @@ bookings), truthful outcome reporting, and deterministic 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 1278, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 1286, no API key and no network (`uv run pytest`) |
 | Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
-| Live voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
+| Browser voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
+| Telephone calls | five test calls by one caller: median 2.9 s over 42 replies, measured at the server, so not comparable with the browser figure. No unconfirmed changes, but one spelled name took three read-backs: [results](docs/PHONE.md#results-2026-12-23) |
 | Case study | [docs/CASE_STUDY.md](docs/CASE_STUDY.md): design decisions, failure analysis, measured results and limitations |
-| Decision records | [docs/adr](docs/adr/README.md): the context, alternatives and trade-offs of twelve decisions |
+| Decision records | [docs/adr](docs/adr/README.md): the context, alternatives and trade-offs of fourteen decisions |
 | Design log | [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md): decisions, bugs found, limitations |
 
 ![The home page: a short description, the call panel and measured results](docs/images/home.png)
@@ -42,10 +46,11 @@ bookings), truthful outcome reporting, and deterministic 911/988 escalation.
 flowchart LR
     subgraph Transports
         B["Browser voice UI<br/>(microphone and playback,<br/>half-duplex)"]
-        P["Phone through Twilio<br/>(off by default,<br/>interrupt by speaking)"]
+        P["Telephone through Twilio<br/>(interrupt by speaking)"]
         C[Text CLI]
         E[Live eval harness]
     end
+    CS["CallSession (one per call)<br/>turns, read-backs, speech,<br/>limits, hang-up"]
     subgraph Core["ConversationEngine (one per call)"]
         G["1. Emergency / crisis check<br/>(keywords, fixed script, no LLM)"]
         A["2. strict yes-check on caller's words;<br/>pending proposal kept only if<br/>this turn answers its read-back"]
@@ -58,9 +63,9 @@ flowchart LR
     subgraph Backend["Mock clinic system"]
         F[FastAPI] --> S[ClinicService] --> Q[(SQLite)]
     end
-    B <-->|audio, via our server| V["Deepgram<br/>Flux (listening)<br/>Aura-2 (speaking)"]
-    P <-->|audio, via our server| V
-    B & P & C & E -->|text| G --> A --> L
+    B & P <-->|audio, events| CS
+    CS <-->|audio, text| V["Deepgram<br/>Flux (listening)<br/>Aura-2 (speaking)"]
+    CS & C & E -->|text| G --> A --> L
     L -->|tool calls| X -->|HTTP| F
     L -.-> D
 ```
@@ -77,7 +82,8 @@ Lifecycle of a booking:
    follow-up visit with Dr. Priya Patel on ... Shall I go ahead?"). Nothing
    is written.
 4. The transport reports when the read-back was **fully delivered** (spoken
-   or shown). An interrupted read-back cancels the proposal.
+   or shown). On the telephone, Twilio must confirm the playback, and the
+   caller must not have been speaking across its end. An interrupted read-back cancels the proposal.
 5. The proposal survives only into the caller's very next turn, and only if
    that whole turn is a plain yes ("yes, but make it 3 PM" or "sure, let me
    grab a pen" is not). Anything else cancels it and the model is told why.
@@ -182,7 +188,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 1278 deterministic tests, no API calls
+uv run pytest                          # 1286 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; logs spend)
 ```
 
@@ -212,7 +218,7 @@ Latest live text run, 2026-12-22 (measured; details and every transcript in
 | Latency per caller turn (engine, text in to text out) | median 1.1 s, p90 2.6 s |
 | Latency per model call | median 0.9 s, p90 1.5 s |
 
-Voice was measured separately. Its total delay also includes speech recognition,
+Browser voice was measured separately. Its total delay also includes speech recognition,
 end-of-turn detection and speech synthesis: median 3.7 s over 16 spoken turns in 3 calls, by one speaker.
 
 The first live evaluation (Dec 14) found four problems the scripted tests could not, each now
@@ -257,8 +263,11 @@ reliability claim.
 The full list is in [ENGINEERING_NOTES.md §9](ENGINEERING_NOTES.md). The main ones:
 
 - Simulated identity check (name + DOB), not authentication.
-- Browser voice is half-duplex. Phone calls were tested live in five calls by one
-  caller, and spelling names was the weak point ([results and limits](docs/PHONE.md#results-2026-12-23)). A turn is held for about a
+- No live transfer to a person. The agent records a request for staff.
+- Browser voice is half-duplex: callers interrupt with a button or Esc. On the telephone they interrupt by speaking.
+- Telephone results come from five calls by one caller, and spelling names was the weak point
+  ([results and limits](docs/PHONE.md#results-2026-12-23)). The later fixes for echo and lost letters are tested offline only.
+- A turn is held for about a
   second in case the caller goes on (3 s in the middle of a phone number or a
   spelling), which adds to the delay. The browser voice delay was measured on 16 turns by
   one speaker only.

@@ -10,34 +10,38 @@
     <p class="lead"><strong>The model proposes. The application decides.</strong> Claude manages the conversation and requests tools. Application code validates each request and enforces the rules for identity, consent and transactional integrity.</p>
 
     <figure class="card diagram">
-      <svg viewBox="0 0 1190 410" role="img" aria-labelledby="dTitle dDesc">
+      <svg viewBox="0 0 1190 430" role="img" aria-labelledby="dTitle dDesc">
         <title id="dTitle">System diagram</title>
-        <desc id="dDesc">The browser sends the caller's words as text to the application server. Deterministic guardrails check for emergency phrases and for an unambiguous yes first. Then the conversation engine calls Claude, which proposes tools. The tool executor decides whether each call is allowed, using the session state, and reaches the clinic backend over HTTP. The backend stores data in SQLite. Audio goes from the browser to Deepgram through the same server.</desc>
+        <desc id="dDesc">Two transports, the browser and a telephone call through Twilio, connect to the same CallSession on the application server. CallSession sends the caller's audio to Deepgram and receives text and speech. The text goes through deterministic guardrails, which check for emergency phrases and for an unambiguous yes. Then the conversation engine calls Claude, which proposes tools. The tool executor decides whether each call is allowed, using the session state, and reaches the clinic backend over HTTP. The backend stores data in SQLite.</desc>
         <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker></defs>
-        <path class="server" d="M272 14H864a14 14 0 0 1 14 14V386a14 14 0 0 1-14 14H708a14 14 0 0 1-14-14V200H272a14 14 0 0 1-14-14V28a14 14 0 0 1 14-14z"/>
-        <text class="servername" x="280" y="48">Application server: validation and authorization</text>
+        <path class="server" d="M242 14H908a14 14 0 0 1 14 14V406a14 14 0 0 1-14 14H764a14 14 0 0 1-14-14V232H242a14 14 0 0 1-14-14V28a14 14 0 0 1 14-14z"/>
+        <text class="servername" x="248" y="48">Application server: one set of rules for both transports</text>
         <g class="lines">
-          <path d="M182 130H276"/><path d="M442 130H496"/><path d="M662 130H708"/><path d="M862 130H996"/>
-          <path d="M95 182V286" class="both"/><path d="M580 182V286" class="both"/><path d="M786 182V286" class="both"/><path d="M1085 182V286" class="both"/>
+          <path d="M174 98 244 128" class="both"/><path d="M174 194 244 164" class="both"/>
+          <path d="M402 146H426"/><path d="M574 146H598"/><path d="M740 146H764"/><path d="M910 146H1024"/>
+          <path d="M325 198V312" class="both"/><path d="M671 198V312" class="both"/><path d="M838 198V312" class="both"/><path d="M1104 198V312" class="both"/>
         </g>
-        {{ box(10, 80, 170, 100, "Browser", "microphone, playback") }}
-        {{ box(280, 80, 160, 100, "Guardrails", "emergency, consent") }}
-        {{ box(500, 80, 160, 100, "Engine", "turn loop, deadlines") }}
-        {{ box(712, 80, 148, 100, "Tool executor", "permission checks") }}
-        {{ box(1000, 80, 170, 100, "Clinic backend", "mock practice system") }}
-        {{ box(10, 290, 170, 90, "Deepgram", "speech services", "outside") }}
-        {{ box(500, 290, 160, 90, "Claude", "Opus 5.5, low effort", "outside") }}
-        {{ box(712, 290, 148, 90, "Session state", "identity, pending") }}
-        {{ box(1000, 290, 170, 90, "SQLite", "one booking per slot") }}
+        {{ box(10, 60, 162, 76, "Browser", "voice or typing") }}
+        {{ box(10, 156, 162, 76, "Twilio", "telephone calls", "outside") }}
+        {{ box(248, 96, 154, 100, "CallSession", "one for each call") }}
+        {{ box(430, 96, 144, 100, "Guardrails", "emergency, consent") }}
+        {{ box(602, 96, 138, 100, "Engine", "turns, deadlines") }}
+        {{ box(768, 96, 140, 100, "Tool executor", "permission checks") }}
+        {{ box(1028, 96, 152, 100, "Clinic backend", "mock system") }}
+        {{ box(248, 316, 154, 90, "Deepgram", "speech services", "outside") }}
+        {{ box(602, 316, 138, 90, "Claude", "Opus 5.5, low effort", "outside") }}
+        {{ box(768, 316, 140, 90, "Session state", "identity, pending") }}
+        {{ box(1028, 316, 152, 90, "SQLite", "one booking per slot") }}
         <g class="labels">
-          <text x="219" y="118">text</text><text x="938" y="118">HTTP, {{ "%g" % limits.backend_timeout }} s limit</text>
-          <text x="106" y="228" class="start">audio, relayed</text><text x="106" y="246" class="start">by the server</text>
-          <text x="592" y="240" class="start">proposes tools</text>
+          <text x="975" y="134">HTTP, {{ "%g" % limits.backend_timeout }} s limit</text>
+          <text x="337" y="268" class="start">audio and text</text>
+          <text x="659" y="268" class="end">proposes tools</text>
         </g>
       </svg>
       <ol class="diagramlist">
-        <li><b>Browser</b> microphone, playback and transcript</li>
-        <li><b>Deepgram</b> Flux recognition and Aura-2 synthesis, relayed by the server</li>
+        <li><b>Browser or Twilio</b> carries the caller's audio, or typed text from the browser</li>
+        <li><b>CallSession</b> one for each call, with the same rules for both transports</li>
+        <li><b>Deepgram</b> Flux recognition and Aura-2 synthesis, reached through the server</li>
         <li><b>Guardrails</b> emergency detection and recognition of an unambiguous yes</li>
         <li><b>Engine</b> orchestrates the turn, with deadlines and fallbacks</li>
         <li><b>Claude</b> replies or proposes a tool call</li>
@@ -47,16 +51,31 @@
       <figcaption class="note"><span class="key">Dark area: application server. Green boxes: external services.</span> The clinic backend is a mock that runs in the same process but is still reached over HTTP.</figcaption>
     </figure>
 
+    <section aria-labelledby="transports">
+      <h2 id="transports">Browser and telephone transports</h2>
+      <p class="lead">Telephone calls use the existing agent instead of a second one. A separate telephone agent would have needed its own copy of the consent, identity and emergency rules, and each later fix would have had to be made twice. The conversation engine already accepted and returned text, so the rules of a call were moved from the web routes into CallSession, and the telephone code only carries audio and events. The cost is that a change to CallSession affects both transports and has to be tested for both.</p>
+      <div class="scroll" role="region" aria-label="Differences between the transports" tabindex="0"><table>
+        <thead><tr><th scope="col"></th><th scope="col">Browser</th><th scope="col">Telephone through Twilio</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Interrupting the agent</th><td>With the Interrupt button or the Esc key. The microphone is muted while the agent speaks</td><td>By speaking, or by pressing a key. The server listens while the agent speaks, so it also has to recognize echo</td></tr>
+          <tr><th scope="row">When a read-back counts as heard</th><td>The page reports that playback finished</td><td>Twilio confirms that playback finished, and the caller was not speaking across the end. Twilio sends the same confirmation for discarded audio, so it is ignored after an interruption</td></tr>
+          <tr><th scope="row">Emergency messages</th><td>Can be interrupted with the button. Scheduling stays blocked</td><td>Cannot be interrupted</td></tr>
+          <tr><th scope="row">Who can call</th><td>Any visitor, within the limits on calls and spending</td><td>Approved numbers only, or anyone when the line is public. The caller's number is never used as identity</td></tr>
+          <tr><th scope="row">Reaching a person</th><td colspan="2">The agent records a request for staff. A live transfer is not implemented on either transport</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
     <section aria-labelledby="turn">
       <h2 id="turn">Lifecycle of an appointment change</h2>
       <ol class="turnsteps">
         <li><h3>End-of-turn detection</h3><p>Deepgram Flux marks the end of the turn. The server holds it for {{ limits.hold }} s in case the caller continues, {{ limits.hold_yes }} s after a yes to a read-back, and {{ "%g" % limits.hold_detail }} s during an incomplete number, date or spelling.</p></li>
         <li><h3>Deterministic guardrails</h3><p>An emergency phrase returns a fixed script without a model call. Code also determines whether the caller gave an unambiguous yes.</p></li>
         <li><h3>Model and tool selection</h3><p>Claude can look up information or propose a change. It cannot commit a change on its own.</p></li>
-        <li><h3>Validated read-back</h3><p>The application generates the confirmation question from validated data, and Aura-2 speaks it.</p></li>
+        <li><h3>Validated read-back</h3><p>The application generates the confirmation question from validated data, and Aura-2 speaks it. On the telephone, the question is worded so that its echo cannot count as a yes.</p></li>
         <li><h3>Confirmation and commit</h3><p>Only a yes in the next turn authorizes the change, and only if the read-back played in full. The change is then committed once.</p></li>
       </ol>
-      <p class="note">The evaluations page reports latency separately for <a href="/evaluations#voice">voice calls</a> and <a href="/evaluations#text">text calls</a>.</p>
+      <p class="note">The evaluations page reports latency separately for <a href="/evaluations#voice">browser voice calls</a>, <a href="/evaluations#telephone">telephone calls</a> and <a href="/evaluations#text">text calls</a>.</p>
     </section>
 
     <section aria-labelledby="parts">
@@ -88,9 +107,16 @@
          "what": "Deepgram Flux provides recognition and Aura-2 provides synthesis. Both are routed through the application server, which keeps the API key private and gives speech the same processing path as typed text.",
          "why": "Chrome's recognizer often returned no text for a short \"no\".",
          "alt": "Chrome's speech APIs, which were the first version, and before that a planned Pipecat pipeline over WebRTC.",
-         "cost": "The microphone is muted while the agent speaks, so callers interrupt with a button or the Esc key.",
-         "limit": "Slow spelling remains unreliable, also by phone, where one name took three read-backs in five live test calls.",
+         "cost": "In the browser, the microphone is muted while the agent speaks, so callers interrupt with a button or the Esc key.",
+         "limit": "Slow spelling remains unreliable on both transports.",
          "adr": "0006-deepgram-through-our-server", "code": ["src/clinic_agent/deepgram.py", "src/clinic_agent/web/listening.py", "src/clinic_agent/turns.py"], "tests": ["tests/test_voice_web.py", "tests/test_turn_taking.py"]},
+        {"id": "telephone", "name": "Telephone transport",
+         "what": "Accepts calls from Twilio, converts the audio, detects interruptions, silence and hang-ups, and reports them to CallSession.",
+         "why": "The rules of a call should exist once. The transport decides how a caller is heard, not what a caller may do.",
+         "alt": "A separate telephone agent, which would duplicate the consent and identity rules.",
+         "cost": "Anything unclear at the end of a read-back counts as not heard, so the caller sometimes hears it again.",
+         "limit": "Tested in five real calls by one caller. In one, a spelled name took three read-backs. Speakerphone echo has only been tested offline.",
+         "adr": "0013-one-session-for-both-transports", "code": ["src/clinic_agent/call_session.py", "src/clinic_agent/phone/call.py", "src/clinic_agent/phone/echo.py", "src/clinic_agent/phone/routes.py"], "tests": ["tests/test_call_session.py", "tests/test_phone_call.py", "tests/test_phone_routes.py"]},
         {"id": "identity", "name": "Identity verification",
          "what": "The name and date of birth are read back and then matched against the patient records. %d failed checks lock verification for the call."|format(limits.attempts),
          "why": "Correcting a misrecognized name should not consume an attempt, and a failed check should not reveal who is a patient.",
@@ -143,7 +169,7 @@
 
     <section aria-labelledby="records">
       <h2 id="records">Decision records</h2>
-      <p class="lead">Twelve records document the context, alternatives and trade-offs of the main design decisions. For ten, the reasoning was documented during development. Two are marked as retrospective, because their reasoning was written later. <a href="{{ repo('docs/adr/README.md') }}">Read them on GitHub</a>.</p>
+      <p class="lead">Fourteen records document the context, alternatives and trade-offs of the main design decisions. For twelve, the reasoning was documented during development. Two are marked as retrospective, because their reasoning was written later. <a href="{{ repo('docs/adr/README.md') }}">Read them on GitHub</a>.</p>
     </section>
 {% endblock %}
 {% block scripts %}

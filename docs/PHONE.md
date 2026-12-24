@@ -1,6 +1,6 @@
 # Phone calls through Twilio
 
-A caller dials a Twilio number and reaches the same agent as the website, under the same rules. Phone support is off until all of its settings are present. It was tested on five live calls on 2026-12-23 ([results](#results-2026-12-23)).
+A caller dials a Twilio number and reaches the same agent as the website, under the same rules. Phone support is off until all of its settings are present. It was tested on five live calls on 2026-12-23 ([results](#results-2026-12-23)). A live transfer to a person is not implemented: the agent records a request for staff.
 
 ```
 caller -> Twilio number -> POST /phone/incoming (signed) -> two-way audio stream -> WS /phone/audio (signed, one-time code)
@@ -95,7 +95,9 @@ One caller, one handset, no speakerphone. Delays and costs come from the server'
 | 5. No appointments | Identity check failed once, then passed. The wording of the answer wasn't noted | 8 | 110 s | 3.1 s | 4.4 s | $0.09 |
 | **All** | **No wrong or unconfirmed changes** | **42** | **644 s** | **2.9 s** | **6.5 s** | **$0.57** |
 
-Seven of the 42 delays were over 4 s. Not measured: the delay as heard with a stopwatch, echo on a speakerphone, and Twilio's actual bill.
+Seven of the 42 delays were over 4 s. Not measured: the delay as heard with a stopwatch, echo on a speakerphone, and Twilio's actual bill. The delay stops when audio leaves the server, so it is not comparable with the browser voice delay, which includes the first sound.
+
+**Tested offline only, not in these calls:** echo on a speakerphone, a dropped audio connection, the question about a lost letter in a spelled name (added after the calls), and a call to the public line from an unapproved number.
 
 ## Known limits
 
