@@ -1,16 +1,16 @@
 # Engineering a Healthcare Voice AI Agent
 
-The design, failure analysis and evaluation of a real-time AI receptionist that registers patients and manages appointments, with every change validated by application code and confirmed by the caller.
+The design, failure analysis and evaluation of a real-time AI receptionist that registers patients and manages appointments in the browser and by telephone, with every change validated by application code and confirmed by the caller.
 
 Eesha Bandaru, December 2026
 
 ## Summary
 
 - **Problem:** A language model handles open-ended conversation well, but its output is probabilistic. Identity checks and appointment changes need deterministic guarantees.
-- **System:** A browser-based voice receptionist for a fictional clinic. Claude manages the conversation, Deepgram provides speech recognition and synthesis, and a Python application enforces the business rules.
+- **System:** A voice receptionist for a fictional clinic, reached from the browser or by telephone through Twilio. Claude manages the conversation, Deepgram provides speech recognition and synthesis, and one Python application enforces the same business rules for both.
 - **Key design decision:** The model can only propose a change. The application reads the validated details back, and commits only if the caller's next turn is an unambiguous yes.
 - **Most significant defect:** A pending booking remained confirmable across unrelated turns, so a yes to a different question could have authorized it. A code review and the analysis of a test call exposed it before any incorrect booking occurred.
-- **Results:** 18 of 19 live text calls passed. The remaining failure was traced to the evaluation harness. In separate voice calls, the median delay was 3.7 s over 16 turns.
+- **Results:** 18 of 19 live text calls passed. The remaining failure was traced to the evaluation harness. In separate browser voice calls, the median delay was 3.7 s over 16 turns. In five telephone calls, no change was made without confirmation, but one spelled name needed three read-backs.
 - **Scope:** An engineering demonstration with synthetic data. It is not HIPAA compliant and has not been clinically validated.
 
 ## 1. Problem and motivation
@@ -28,7 +28,7 @@ The agent supports five workflows:
 - verifying an existing patient or registering a new one;
 - booking, rescheduling and cancelling appointments;
 - answering clinic questions from a fixed knowledge file;
-- recording a request for staff follow-up;
+- recording a request for staff follow-up, without a live transfer;
 - giving 911 or 988 guidance in an emergency.
 
 I defined these requirements:
@@ -45,27 +45,29 @@ Real patient data and production authentication were out of scope. Telephone sup
 
 A spoken turn passes through six stages:
 
-1. The browser streams audio through the application server to Deepgram, which returns text.
+1. The browser or Twilio streams audio to the application server, which sends it to Deepgram and receives text.
 2. Deterministic guardrails check the text for emergency phrases and, if a change is pending, for an unambiguous yes.
 3. Claude replies or requests a tool.
 4. The tool executor validates the input and checks the request against the session state: identity, pending operation and confirmation.
 5. The clinic backend applies an authorized change inside a database transaction.
-6. The reply is returned to the browser and synthesized as speech.
+6. The reply is synthesized as speech and played in the browser or on the telephone.
 
-The safety rules are enforced in two layers. The conversation layer manages session state: who the caller is and what they have confirmed. The data layer protects the records regardless of what the agent does. For example, a unique index permits only one active booking per slot, even if the application logic is wrong.
+Both transports use one `CallSession` for each call, which holds the rules for turns, read-backs, interruptions, limits and hang-ups. The safety rules are enforced in two layers. The conversation layer manages session state: who the caller is and what they have confirmed. The data layer protects the records regardless of what the agent does. For example, a unique index permits only one active booking per slot, even if the application logic is wrong.
 
 The [Architecture page](../src/clinic_agent/web/pages/architecture.html) has the system diagram and describes each component.
 
 ## 4. Design decisions and alternatives
 
-I maintain [twelve decision records](adr/README.md) covering the context, alternatives and trade-offs. These four had the greatest influence on the design.
+I maintain [fourteen decision records](adr/README.md) covering the context, alternatives and trade-offs. These six had the greatest influence on the design.
 
 | Decision | Alternative | Trade-off |
 |---|---|---|
 | [Separate proposing a change from committing it](adr/0001-two-step-changes.md) | Rely on the prompt to obtain consent | An unrecognized form of yes requires another read-back |
 | [Access the clinic backend over HTTP](adr/0002-backend-over-http.md), even within one process | Call the service class directly | Additional client code, and a timeout defect specific to in-process transport |
 | [Implement the tool loop in the application](adr/0003-own-tool-loop.md) | Use the SDK's tool runner | The application is responsible for every failure path |
-| [Start with Chrome's speech APIs](adr/0005-browser-speech-first.md), then move to Deepgram | Build a streaming voice pipeline first | No interruption by voice and no telephony |
+| [Start with Chrome's speech APIs](adr/0005-browser-speech-first.md), then move to Deepgram | Build a streaming voice pipeline first | No interruption by voice and no telephony in that version |
+| [Use one call session for browser and telephone](adr/0013-one-session-for-both-transports.md) | Build a separate telephone agent | A change to the session affects both transports and must be tested for both |
+| [Treat an unclear telephone read-back as not heard](adr/0014-unclear-read-backs-by-telephone.md) | Trust the playback confirmation from Twilio | Some callers hear a read-back twice |
 
 Each record states whether its reasoning was documented during development or reconstructed retrospectively.
 
@@ -79,17 +81,19 @@ Three problems required specific handling:
 - **Short utterances.** In tests with synthetic voices, Flux lost 11 of 48 lone yes or no clips that followed digital silence. With low-level noise added, it lost 0 of 96, so the browser mixes faint noise into the microphone signal.
 - **Playback state.** A read-back can be confirmed only after its audio has finished playing. If the caller interrupts it, the pending change is cancelled.
 
-The microphone is muted while the agent speaks. This half-duplex design prevents the agent from transcribing its own speech, but callers must interrupt with a button or the Esc key.
+In the browser, the microphone is muted while the agent speaks. This half-duplex design prevents the agent from transcribing its own speech, but callers must interrupt with a button or the Esc key.
 
 ### Telephone calls
 
-Calls through Twilio use the same session code as the browser, so the safety rules are not duplicated. Three problems are specific to the telephone:
+I added the telephone after the browser version was live. The conversation engine already accepted and returned text, but some rules of a call were in the web routes and in the page's JavaScript. I first moved them into `CallSession` without changing behavior, and then wrote the telephone transport against it. The consent, identity and emergency rules therefore exist once.
+
+The two transports differ in how a caller interrupts. In the browser, a button or the Esc key stops playback, and the page knows exactly when it did. On the telephone, the caller interrupts by speaking or by pressing a key, so the server has to listen while the agent speaks. Three problems follow from this:
 
 - **Confirming playback.** Twilio reports when audio has finished playing, but sends the same report when queued audio is discarded. A report is therefore ignored once the caller has interrupted.
 - **Consent at the boundary.** A yes can overlap the end of a read-back, or be recognized only after it. Sound across that boundary leaves the read-back unconfirmed unless it proves to contain no words, and the listener for the answer receives no earlier audio.
 - **Echo.** A speakerphone can return the agent's own words. Matching words alone would misclassify callers who repeat an appointment detail, so the timing must match as well. This remains an estimate, so consent does not depend on it: on the telephone, the confirmation questions contain no words that count as a yes, so an echo of the question does not confirm a change.
 
-The [phone guide](PHONE.md) covers access control, limits and setup.
+The 911 and 988 messages cannot be interrupted on the telephone. Anyone who calls a public line is told that it is a demo, because they may not have seen the website. The [phone guide](PHONE.md) covers access control, limits and setup.
 
 ## 6. LLM orchestration and tool calling
 
@@ -130,11 +134,12 @@ Each change therefore carries an idempotency key. If the backend receives the sa
 
 ## 9. Evaluation strategy
 
-I validated the system at three levels, each designed to expose different kinds of failure.
+I validated the system at four levels, each designed to expose different kinds of failure.
 
-1. **Deterministic tests.** More than 900 offline tests cover the backend, guardrails, session state and conversation engine. A scripted model makes deliberate mistakes, such as confirming too early. I also removed individual safeguards to determine whether the regression tests would fail.
+1. **Deterministic tests.** 1,286 offline tests cover the backend, guardrails, session state and conversation engine. A scripted model makes deliberate mistakes, such as confirming too early. I also removed individual safeguards to determine whether the regression tests would fail.
 2. **Live text evaluation.** A scripted caller interacts with the real model in 19 scenarios. Pass criteria are based primarily on database and session state, with a few checks on the wording.
 3. **Exploratory voice testing.** I called the agent from Chrome and tried to make it fail. On December 14 I made 10 calls with 124 turns, and identified [eight issues](../evals/manual/2026-12-14-browser-session.md).
+4. **Live telephone testing.** On December 23 I made five test calls through Twilio, each aimed at one risk: spelling, an interrupted read-back, an emergency, a hang-up and an identity check.
 
 I also review every transcript of the live text evaluation, including the passing ones, because automated checks can miss a defect. For example, one run passed 19 of 19 while the agent was offering a staff callback that it could not save.
 
@@ -189,6 +194,22 @@ I also review every transcript of the live text evaluation, including the passin
 - **Trade-off:** The displayed text and the spoken text are separate representations that must stay consistent.
 - **Validation:** [`test_doctor_is_said_in_full_and_never_ends_an_utterance`](../tests/test_speech.py).
 
+### Echo that could confirm a change
+
+- **Symptom:** In an offline test with a stand-in for Twilio, a quiet echo of "Shall I go ahead?" was accepted as a yes to a cancellation. A code review found it before the first real call.
+- **Root cause:** "Go ahead" is both part of the question and a valid yes. The echo arrived just after the read-back counted as heard, and was too quiet to be recognized as echo.
+- **Resolution:** On the telephone, confirmation questions no longer contain words that count as a yes, for example "Should I put this through?" ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/5be12bf))
+- **Trade-off:** The two transports word the same question differently, and every new read-back needs a telephone version. A test fails if one is missing.
+- **Validation:** Offline only: [`test_the_quiet_echo_of_a_read_backs_question_confirms_nothing` and `test_no_part_of_a_spoken_question_is_a_yes`](../tests/test_phone_call.py). A speakerphone was not used in the real calls.
+
+### A letter lost from a spelled name
+
+- **Symptom:** In a real telephone call, the agent repeatedly heard "Noah" as N, O, H. The name was right on the third read-back, after about two and a half minutes.
+- **Root cause:** The name of the letter A begins the name of H, so "A, H" can sound like "H". This is likely but not proven, because the logs do not store words. The prompt told the model to offer its best guess when the letters did not match the name, but nothing enforced it.
+- **Resolution:** When the caller has said a name and the letters lack an A or E beside a similar-sounding letter, the application now refuses to continue until the agent has asked, for example, "Is that Noah, spelled N-O-A-H?" ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/21bfe3d))
+- **Trade-off:** The rule is narrow. It does not cover letters such as M and N, which still depend on the read-back. A name that is really spelled that way costs one more question.
+- **Validation:** Offline only: [`test_the_full_spelling_is_offered_before_any_read_back`](../tests/test_lost_letters.py). The change was made after the test calls and has not been tried on a real one.
+
 ## 11. Debugging methodology
 
 I followed a similar process for most of these defects:
@@ -209,20 +230,23 @@ I also look for other defects with the same cause. The mechanism that replaced t
 - **Bounded retries during an outage.** Instructing the model to stop calling tools after repeated backend failures reduced one outage turn from 10.6 s to 4.1 s, measured once before and once after the change.
 - **Prompt caching.** Every call begins with the same system prompt and tool definitions. Caching them across calls reduced the cost of a full evaluation run from $0.62 to $0.40.
 
-Of the 3.7 s median voice delay, about 1.3 s is end-of-turn detection, 1.9 s is reply generation, and 0.4 s is the time to first audio. Reply generation accounts for approximately half of the voice delay. Most of the remainder is spent confirming that the caller has finished speaking.
+Of the 3.7 s median browser voice delay, about 1.3 s is end-of-turn detection, 1.9 s is reply generation, and 0.4 s is the time to first audio. Reply generation accounts for approximately half of the browser voice delay. Most of the remainder is spent confirming that the caller has finished speaking.
 
 ## 13. Measured results
 
-Text and voice were measured separately, with different calls and different versions of the code. The two sets of results are not directly comparable.
+Text, browser voice and telephone calls were measured separately, with different calls and different versions of the code. The results are not directly comparable.
 
 | Metric | Result | Sample |
 |---|---|---|
 | Live text calls passed | 18 of 19 | 19 scripted calls, one run, December 22 |
 | Text reply time | median 1.1 s, 90th percentile 2.6 s | 86 turns, same run |
 | Claude cost per text call | $0.024 on average | 19 calls, same run |
-| Voice delay | median 3.7 s, range 2.9 to 6.9 s | 16 turns in 3 calls, one speaker, December 22 |
+| Browser voice delay, to the first sound | median 3.7 s, range 2.9 to 6.9 s | 16 turns in 3 calls, one speaker, December 22 |
+| Telephone delay, measured at the server | median 2.9 s, range 1.7 to 6.5 s | 42 replies in 5 calls, one caller, December 23 |
 
 The failed scenario was `duplicate_yes`. The agent asked whether the caller was a new patient, and the scripted caller had no response defined for that question. It continued with its remaining lines, and the conversation never reached a booking. The agent correctly reported that nothing had been booked. I added the missing response to the harness, and the scenario passed one rerun. The published result remains 18 of 19.
+
+### Telephone results
 
 The offline telephone tests use stand-ins for Twilio, Deepgram and Claude. To check the tests themselves, I introduced 41 deliberate faults, one at a time. The first run missed six, which exposed weak assertions. After I strengthened them, every fault was detected. A separate review then found defects that both the tests and the deliberate faults had missed, including one in which a quiet echo of "Shall I go ahead?" could confirm a change. Each now has a regression test.
 
@@ -236,11 +260,13 @@ I then made the five test calls defined in the [phone guide](PHONE.md) through T
 | Hang up during a read-back | The appointment was not moved | 2.6 s | $0.10 |
 | Ask about appointments | The first identity check failed; the second succeeded | 3.1 s | $0.09 |
 
-Across the 42 replies, the median delay was 2.9 s and the longest was 6.5 s. Seven took more than 4 s. The server measures this delay up to the moment audio leaves it, so the caller waits slightly longer. No call produced a wrong or unconfirmed change. The [measurements](../evals/manual/2026-12-23-phone-calls.json) are in the repository.
+Across the 42 replies, the median delay was 2.9 s and the longest was 6.5 s. Seven took more than 4 s. The server measures this delay up to the moment audio leaves it, so it leaves out the telephone network, and callers wait longer than it shows. The browser figure includes everything up to the first sound. The lower telephone median therefore does not show that the telephone is faster. No call produced a wrong or unconfirmed change. The [measurements](../evals/manual/2026-12-23-phone-calls.json) are in the repository.
 
-Spelling missed its target. The agent repeatedly heard "Noah" as N, O, H, possibly because "A, H" runs together when spoken. The read-back exposed the error each time, so the wrong name was never registered, but the correction took about two and a half minutes. The prompt already told the model to offer its best guess when the letters did not match the name, but nothing enforced it. The application now does: when the caller has said a name and the letters lack an A or E that is easily lost beside a similar-sounding letter, it refuses to continue until the agent has asked, for example, "Is that Noah, spelled N-O-A-H?" The change is tested offline and has not yet been measured on a call.
+Spelling missed its target, as described in [the failure analysis](#a-letter-lost-from-a-spelled-name). The read-back exposed the error each time, so the wrong name was never registered.
 
 In two other calls, a reply to a complete read-back did not count as a clear yes, and the agent asked again. The logs do not store what callers say, so I could not determine the cause.
+
+The calls confirmed three behaviors, once each: an interrupted read-back could not be confirmed, a hang-up left the appointment unchanged, and the 911 message could not be interrupted. The echo and spelling fixes, and the handling of a dropped audio connection, have only been tested offline.
 
 These samples are too small to establish reliability. They were useful for finding defects and measuring latency and cost under the tested conditions. The [Evaluations page](../src/clinic_agent/web/pages/evaluations.html) documents the sources, the comparison between runs and the limitations.
 
@@ -257,14 +283,15 @@ These samples are too small to establish reliability. They were useful for findi
 Current limitations:
 
 - Identity verification is simulated.
+- A live transfer to a person is not implemented. The agent records a request for staff.
 - In the browser, callers cannot interrupt by voice.
 - Spelling names by telephone is unreliable: one name needed three read-backs in the live test. Telephone results come from five calls by one caller on one handset, and speakerphone was not tested.
 - On the telephone, echo detection relies on estimated timing, constant background speech can prevent confirmation, and words spoken while the agent is thinking are not heard.
 - A caller's number can be forged, so it is never used as identity. On a public demo line, the daily budget is the main protection against unwanted calls.
-- Voice responses are still slow for a conversation, with a median delay of 3.7 s.
+- Voice responses are still slow for a conversation, with a median delay of 3.7 s in the browser.
 - Slow spelling remains unreliable: 4 of 12 synthetic clips were cut short in the last measurement.
 - Emergency detection and medical refusals were tested with a small number of phrasings.
-- Audio is sent to Deepgram and text to Claude. This is acceptable for synthetic data, but real patient data would require the appropriate agreements.
+- Audio is sent to Deepgram and text to Claude, and telephone calls pass through Twilio. This is acceptable for synthetic data, but real patient data would require the appropriate agreements.
 - Sessions are held in memory on one server, so a restart ends the calls in progress.
 
 Planned work, in order of priority:
@@ -272,6 +299,7 @@ Planned work, in order of priority:
 1. Repeat the spelling test call to measure the new spelling question, and extend it to other letters that are easily confused, such as M and N.
 2. Repeat the browser and telephone measurements with more speakers, realistic background noise and a speakerphone.
 3. Reduce the voice delay, starting with end-of-turn detection.
-4. For a real clinic deployment: add production authentication, a separate queue for staff requests, and clinical and privacy reviews before any patient use.
+4. Add a live transfer from a telephone call to a person, who has to accept the call.
+5. For a real clinic deployment: add production authentication, a separate queue for staff requests, and clinical and privacy reviews before any patient use.
 
 The code, tests and results are available [on GitHub](https://github.com/eeshayadav-01/healthcare-voice-agent).

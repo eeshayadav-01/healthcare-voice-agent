@@ -789,7 +789,11 @@ window.addEventListener("pagehide", () => { // also closes the microphone and an
 });
 
 const NO_VOICE = "Voice is off: the server has no Deepgram key. Type instead; everything else works.";
-const READY_HINT = () => (ui.voice ? "Your browser will ask for the microphone" : "Voice is off here, so this will be a typed call");
+const PHONE_NOTES = {
+  closed: "The telephone line is closed for now. Its budget resets at midnight UTC.",
+  approved: "Telephone calls are limited to approved numbers.",
+};
+const READY_HINT = () => (ui.phone ? "By telephone, or here in the browser" : ui.voice ? "Your browser will ask for the microphone" : "Voice is off here, so this will be a typed call");
 const configured = api("/api/config").then((c) => {
   ui.voice = c.voice;
   $("stateHint").textContent = READY_HINT();
@@ -797,9 +801,18 @@ const configured = api("/api/config").then((c) => {
   $("resetRow").hidden = !c.reset_enabled;
   if (c.own_data) $("resetNote").textContent = "Your calls use your own copy of the demo data. Reset it before repeating a call. It is deleted after 30 minutes without use.";
   if (c.closed) warn(c.closed);
+  $("phoneNote").textContent = PHONE_NOTES[c.phone_line] || "";
+  $("phoneNote").hidden = !$("phoneNote").textContent;
   if (c.phone) {
+    // The number comes first, and the browser call second. Without a number, the page stays as it is.
+    ui.phone = true;
+    $("stateHint").textContent = READY_HINT();
+    $("startBtn").className = "pill";
+    $("wave").classList.add("quiet");
+    $("startBtn").textContent = "Call in the browser";
     const link = document.createElement("a");
-    link.textContent = c.phone.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
+    link.className = "pill bright big";
+    link.textContent = c.phone.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "Call ($1) $2-$3");
     link.href = `tel:${c.phone}`;
     $("phoneSpot").replaceChildren(link);
     $("phoneLine").hidden = false;

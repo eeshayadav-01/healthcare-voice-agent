@@ -16,7 +16,7 @@ Use Deepgram Flux for recognition and Aura-2 for synthesis, and route both throu
 - the server synthesizes only its own latest reply, so the page cannot be used to generate other speech;
 - each caller turn uses a separate recognition connection, so audio from an earlier turn cannot affect a later one.
 
-The microphone is muted while the agent speaks.
+In the browser, the microphone is muted while the agent speaks. Telephone calls use the same speech services, but can be interrupted by speaking ([decision 14](0014-unclear-read-backs-by-telephone.md)).
 
 ## Alternatives
 
@@ -24,7 +24,7 @@ The microphone is muted while the agent speaks.
 
 ## Trade-offs
 
-Callers interrupt with a button or the Esc key, not by voice. Audio is sent to a third party. Flux is configured to end turns quickly, so the server holds each turn for 0.9 s in case the caller continues (1.2 s after a yes to a read-back, and 3 s during an incomplete number, date or spelling). This hold contributes to the voice delay.
+In the browser, callers interrupt with a button or the Esc key, not by voice. Audio is sent to a third party. Flux is configured to end turns quickly, so the server holds each turn for 0.9 s in case the caller continues (1.2 s after a yes to a read-back, and 3 s during an incomplete number, date or spelling). This hold contributes to the voice delay.
 
 ## Evidence
 

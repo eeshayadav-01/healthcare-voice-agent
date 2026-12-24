@@ -133,9 +133,11 @@ class Switchboard:
     def _room_for_strangers(self) -> bool:
         return self._budget.has_room(pricing.phone_usd(MAX_BILLED_S) + CALL_ROOM_USD + WEBSITE_SHARE_USD)
 
-    def public_number(self) -> str | None:
-        """The number to show on the demo page, while anyone may call it."""
-        return self._settings.public_number if self._settings.public_number and self._room_for_strangers() else None
+    def line(self) -> tuple[str | None, str]:
+        """For the demo page: the number, while anyone may call it, and who can call now."""
+        if not self._settings.public_number:
+            return None, "approved"
+        return (self._settings.public_number, "open") if self._room_for_strangers() else (None, "closed")
 
     def _refusal(self, call_id: str, number: str) -> str | None:
         """Why this call can't be taken. If it can, its place and Twilio's price are set aside."""

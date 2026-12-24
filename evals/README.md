@@ -131,6 +131,12 @@ every turn that called the model:
 - Model calls were also somewhat faster. One run on each date can't tell our
   changes from the API's speed that day.
 
+### Telephone calls
+
+Five test calls through Twilio on 2026-12-23 are measured separately, in
+[`manual/2026-12-23-phone-calls.json`](manual/2026-12-23-phone-calls.json). The script, results and limits are
+in [docs/PHONE.md](../docs/PHONE.md#results-2026-12-23).
+
 ### Voice delay (separate from the text evaluation)
 
 From the end of the caller's last word to the first sound of the reply:

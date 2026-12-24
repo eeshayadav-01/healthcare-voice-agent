@@ -630,14 +630,19 @@ async def test_strangers_leave_money_for_the_website_but_approved_callers_get_in
     assert (await opened.dial("CA2", CALLER)).find("Connect") is not None
 
 
+async def line(world):
+    config = (await world.web.get("/api/config")).json()
+    return config["phone"], config["phone_line"]
+
+
 async def test_the_page_shows_the_number_only_while_strangers_can_call(opened):
-    assert (await opened.web.get("/api/config")).json()["phone"] == PUBLIC
+    assert await line(opened) == (PUBLIC, "open")
     opened.budget.hold(1.0).settle(1.0)
-    assert (await opened.web.get("/api/config")).json()["phone"] is None
+    assert await line(opened) == (None, "closed")
 
 
-async def test_without_a_public_number_the_page_shows_none(world):
-    assert (await world.web.get("/api/config")).json()["phone"] is None
+async def test_without_a_public_number_the_page_says_that_callers_must_be_approved(world):
+    assert await line(world) == (None, "approved")
 
 
 @pytest.mark.parametrize("value, number", [(PUBLIC, PUBLIC), ("", None), ("530-555-0100", None)])

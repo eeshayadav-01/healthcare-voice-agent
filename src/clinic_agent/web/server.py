@@ -365,10 +365,11 @@ def create_web_app(
 
     @app.get("/api/config")
     def config() -> dict:
+        number, line = phone.line() if phone else (None, None)
         return {"mode": probe.mode, "model": probe.model, "faults_enabled": settings.enable_fault_injection,
                 "reset_enabled": settings.enable_admin or public, "own_data": public,
                 "closed": visitors.CAP_REACHED if public and not budget.has_room(CALL_ROOM_USD) else None,
-                "voice": deepgram is not None, "phone": phone.public_number() if phone else None,
+                "voice": deepgram is not None, "phone": number, "phone_line": line,
                 "clinic_today": clinic_today(clock).isoformat()}
 
     @app.get("/api/scenarios")

@@ -40,6 +40,20 @@ def test_the_voice_number_is_the_published_measurement():
     assert f"median {value} over 16 spoken turns in 3 calls" in published and "16 turns in 3 calls" in about
 
 
+def test_the_telephone_number_is_measured_and_kept_apart_from_the_browser():
+    calls = json.loads((ROOT / "evals/manual/2026-12-23-phone-calls.json").read_text())["calls"]
+    gaps = [ms for c in calls for ms in c["response_gap_ms"]]
+    value, about = metric("phone")
+    assert value == f"{statistics.median(gaps) / 1000:.1f} s"
+    assert f"{len(gaps)} replies in {len(calls)} calls" in about and "at the server. Not comparable with browser voice" in about
+    assert "browser voice" in metric("voice")[1]
+
+
+def test_the_patient_suggested_to_telephone_callers_exists():
+    assert "This is Maria Garcia, born July 22, 1990. Please cancel my appointment." in PAGE
+    assert ("Maria", "Garcia", "1990-07-22") in {tuple(p[:3]) for p in PATIENTS}
+
+
 def test_the_number_of_offline_tests_is_the_readmes():
     assert f"| Deterministic tests | {metric('tests')[0]}," in (ROOT / "README.md").read_text(encoding="utf-8")
 

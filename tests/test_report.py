@@ -51,6 +51,27 @@ def test_the_page_shows_the_figures_with_their_sample_and_date():
         assert text in PAGE, text
 
 
+def test_the_telephone_figures_counted_another_way():
+    calls = json.loads((ROOT / "evals/manual/2026-12-23-phone-calls.json").read_text())["calls"]
+    gaps = [ms for c in calls for ms in c["response_gap_ms"]]
+    p = REPORT["phone"]
+    assert (len(p["calls"]), p["turns"], p["over_4s"]) == (5, len(gaps), sum(g > 4000 for g in gaps)) == (5, 42, 7)
+    assert p["median_ms"] == statistics.median(gaps) and p["max_ms"] == max(gaps) and p["min_ms"] == min(gaps)
+    assert sum(b["count"] for b in p["histogram"]) == len(gaps)
+    # The parts are the same replies: each adds up to its delay.
+    for c in calls:
+        assert [sum(x) for x in zip(c["endpointing_ms"], c["request_ms"], c["speech_start_ms"], strict=True)] == c["response_gap_ms"]
+    assert p["emergency_ms"] == calls[2]["response_gap_ms"][0] and round(p["cost_usd"], 2) == round(sum(c["estimated_usd"] for c in calls), 2)
+
+
+def test_the_telephone_section_keeps_its_sample_and_its_limits_next_to_the_figures():
+    for text in (
+        "five test calls", "42 replies", "median delay at the server, 42 replies 2.9 s", "slowest (fastest 1.7 s) 6.5 s", "7 of the 42 replies took more than four seconds",
+        "one caller, one handset", "not directly comparable", "third read-back", "has not been tried on a real call", "No live transfer",
+    ):
+        assert text in PAGE, text
+
+
 def test_the_comparison_leaves_out_the_newer_scenarios():
     assert REPORT["comparison"]["scenarios"] == 15
     assert REPORT["comparison"]["newer"] == ["declined", "later_time", "question_kept", "register"]

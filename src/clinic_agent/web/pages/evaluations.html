@@ -1,9 +1,16 @@
 {% extends "layout.html" %}
-{% set t, c, v, ch = r.text, r.comparison, r.voice, r.changes %}
+{% set t, c, v, p5, ch = r.text, r.comparison, r.voice, r.phone, r.changes %}
+{% set outcome = {
+  "booking": ("Book with a spelled name", "Booked. The first name was right on the third read-back, which misses the target of two."),
+  "interrupted read-back": ("Say yes during a cancellation read-back", "The early yes stopped the agent and changed nothing. It cancelled after a complete read-back and a new yes."),
+  "emergency": ("Report chest pain", "The 911 message played without a model call and continued when I spoke over it. Nothing was booked."),
+  "hang-up": ("Hang up during a read-back", "The call closed and the appointment was not moved."),
+  "no appointments": ("Ask about appointments", "The first identity check failed. The second succeeded."),
+} %}
 {# The explanations below come from reading this run's transcripts. For any other result the page shows only the figures. #}
 {% set known = t.run == "20261222-211118" and t.failed == ["duplicate_yes"] %}
 {% block title %}Evaluations{% endblock %}
-{% block description %}Measured reliability, latency and cost of the voice agent, with sample sizes, sources and limitations. Text and voice results are reported separately.{% endblock %}
+{% block description %}Measured reliability, latency and cost of the voice agent, with sample sizes, sources and limitations. Text, browser voice and telephone results are reported separately.{% endblock %}
 {% block path %}/evaluations{% endblock %}
 {% macro bars(title, unit, rows) %}
 <figure class="hist">
@@ -29,10 +36,10 @@
 {% endmacro %}
 {% block main %}
     <h1>Evaluating Agent Reliability, Latency, and Cost</h1>
-    <p class="lead">{{ t.passed }} of {{ t.scenarios }} live text calls passed in the latest full run.{% if known %} The remaining failure was traced to the evaluation harness.{% endif %} Text and voice were measured separately, with different calls and different versions of the code, so their results are not directly comparable.</p>
+    <p class="lead">{{ t.passed }} of {{ t.scenarios }} live text calls passed in the latest full run.{% if known %} The remaining failure was traced to the evaluation harness.{% endif %} Text, browser voice and telephone calls were measured separately, with different calls and different versions of the code, so their results are not directly comparable.</p>
     <p class="note">These results are generated from saved evaluation data. The <a href="/">demo page</a> reports live measurements for your own call.</p>
     <ul class="jump">
-      <li><a href="#text">Text calls</a></li><li><a href="#voice">Voice calls</a></li><li><a href="#compared">Comparison with {{ c.old_date|day }}</a></li><li><a href="#changed">Measured improvements</a></li><li><a href="#method">Methodology and limitations</a></li><li><a href="#repeat">Reproducing the results</a></li>
+      <li><a href="#text">Text calls</a></li><li><a href="#voice">Browser voice calls</a></li><li><a href="#telephone">Telephone calls</a></li><li><a href="#compared">Comparison with {{ c.old_date|day }}</a></li><li><a href="#changed">Measured improvements</a></li><li><a href="#method">Methodology and limitations</a></li><li><a href="#repeat">Reproducing the results</a></li>
     </ul>
 
     <section aria-labelledby="text" class="card kind">
@@ -70,9 +77,9 @@
     </section>
 
     <section aria-labelledby="voice" class="card kind spoken">
-      <p class="badge">Voice measurement, live speech</p>
-      <h2 id="voice">Live voice calls</h2>
-      <p>{{ v.turns }} spoken turns in {{ v.calls }} calls that I made in Chrome on {{ v.date|day(true) }}, with {{ v.speech.split(" (")[0] }} and <span class="mono">{{ v.model }}</span>. The delay is measured from the end of my last word to the first sound of the reply. The sample has one speaker, with the server on the same computer, and uses an earlier version of the code than the text run (<span class="mono">{{ v.commit }}</span>).</p>
+      <p class="badge">Browser voice measurement, live speech</p>
+      <h2 id="voice">Live browser voice calls</h2>
+      <p>{{ v.turns }} spoken turns in {{ v.calls }} calls that I made in Chrome on {{ v.date|day(true) }}, with {{ v.speech.split(" (")[0] }} and <span class="mono">{{ v.model }}</span>. The delay is measured in the browser, from the end of my last word to the first sound of the reply. The sample has one speaker, with the server on the same computer, and uses an earlier version of the code than the text run (<span class="mono">{{ v.commit }}</span>).</p>
       <div class="figures">
         {{ bars("Spoken turns by delay", "turns", v.histogram) }}
         <dl class="big">
@@ -82,6 +89,50 @@
       </div>
       <p>Median by stage: {{ v.median_parts_ms.endpointing_ms|s }} for end-of-turn detection, {{ v.median_parts_ms.request_ms|s }} for reply generation and {{ v.median_parts_ms.speech_start_ms|s }} for time to first audio. Because these are medians, they do not add up exactly to the total.</p>
       <p class="note">Source: <a href="{{ repo('evals/voice/2026-12-22-deepgram.json') }}">all {{ v.turns }} timings</a>, <a href="{{ repo('evals/README.md') }}#voice-delay-separate-from-the-text-evaluation">how it was measured</a>.</p>
+    </section>
+
+    <section aria-labelledby="telephone" class="card kind spoken">
+      <p class="badge">Telephone measurement, live calls through Twilio</p>
+      <h2 id="telephone">Live telephone calls</h2>
+      <p>I made five test calls on {{ p5.date|day(true) }}. They produced {{ p5.turns }} replies, from a sample of one caller, one handset and one day. The delay is measured at the server, from the end of my speech to the moment the reply's audio leaves for Twilio. The code was the version at <span class="mono">{{ p5.commit }}</span>.</p>
+      <div class="figures">
+        {{ bars("Replies by delay at the server", "replies", p5.histogram) }}
+        <dl class="big">
+          <div><dt>median delay at the server, {{ p5.turns }} replies</dt><dd>{{ p5.median_ms|s }}</dd></div>
+          <div><dt>slowest (fastest {{ p5.min_ms|s }})</dt><dd>{{ p5.max_ms|s }}</dd></div>
+        </dl>
+      </div>
+      <p>{{ p5.over_4s }} of the {{ p5.turns }} replies took more than four seconds. Median by stage: {{ p5.median_parts_ms.endpointing_ms|s }} for end-of-turn detection, {{ p5.median_parts_ms.request_ms|s }} for reply generation and {{ p5.median_parts_ms.speech_start_ms|s }} for the first audio.</p>
+      <div class="scroll" role="region" aria-label="The five telephone calls" tabindex="0"><table>
+        <thead><tr><th scope="col">Test call</th><th scope="col">Outcome</th><th scope="col">Replies</th><th scope="col">Median</th><th scope="col">Longest</th><th scope="col">Cost</th></tr></thead>
+        <tbody>
+{% for x in p5.calls %}
+          <tr><th scope="row">{{ outcome[x.name][0] }}</th><td>{{ outcome[x.name][1] }}</td><td>{{ x.turns }}</td><td>{{ x.median_ms|s }}</td><td>{{ x.max_ms|s }}</td><td>${{ "%.2f"|format(x.cost_usd) }}</td></tr>
+{% endfor %}
+        </tbody>
+      </table></div>
+      <h3>What the calls showed</h3>
+      <ul class="points">
+        <li><b>Consent.</b> No call produced a wrong or unconfirmed change. In two calls, a reply to a complete read-back did not count as a clear yes, so the agent asked again. The logs do not store what callers say, so the cause is unknown.</li>
+        <li><b>Spelling.</b> The agent repeatedly heard "Noah" as N, O, H. The read-back exposed the error each time, and the wrong name was never registered. In the last call, the first identity check failed and the second succeeded. The log does not show why.</li>
+        <li><b>Emergency.</b> The 911 message started {{ p5.emergency_ms|s }} after I stopped speaking. One phrase was tested.</li>
+        <li><b>Dropped calls.</b> I hung up during a read-back, and the server ended the call without a change. A failed audio connection is covered by offline tests only.</li>
+      </ul>
+      <h3>What has been validated, and how</h3>
+      <div class="scroll" role="region" aria-label="Validation of telephone behavior" tabindex="0"><table>
+        <thead><tr><th scope="col">Behavior</th><th scope="col">Offline tests</th><th scope="col">Real calls</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">An interrupted read-back cannot be confirmed</th><td>Yes</td><td>Yes, one call</td></tr>
+          <tr><th scope="row">A hang-up leaves the appointment unchanged</th><td>Yes</td><td>Yes, one call</td></tr>
+          <tr><th scope="row">The 911 message cannot be interrupted</th><td>Yes</td><td>Yes, one call</td></tr>
+          <tr><th scope="row">An echo of the question cannot confirm a change</th><td>Yes</td><td>No. A speakerphone was not tested</td></tr>
+          <tr><th scope="row">A lost letter in a spelled name is questioned</th><td>Yes</td><td>No. This fix was made after the calls and has not been tried on a real call</td></tr>
+          <tr><th scope="row">A dropped audio connection reports the outcome truthfully</th><td>Yes</td><td>No</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Why this is not comparable with the browser measurement</h3>
+      <p>The two medians are not directly comparable. The browser measures up to the first sound the caller hears. The telephone figure stops when audio leaves the server, so the telephone network's delay is missing and callers wait longer than it shows. The calls also differ in their conversations, code version and server location. The lower telephone figure does not show that the telephone is faster.</p>
+      <p class="note">Five calls by one person cannot establish reliability. Accents, background noise, other phones and speakerphones were not tested. No live transfer to a person exists: the agent records a request for staff. Costs are estimates for Claude, Deepgram and Twilio at list prices, ${{ "%.2f"|format(p5.cost_usd) }} for the five calls. Source: <a href="{{ repo('evals/manual/2026-12-23-phone-calls.json') }}">all {{ p5.turns }} timings</a>, <a href="{{ repo('docs/PHONE.md') }}#results-2026-12-23">test script and results</a>.</p>
     </section>
 
     <section aria-labelledby="compared">
@@ -163,7 +214,7 @@
       <div>
         <h2 id="method">Methodology and limitations</h2>
         <p>Each text scenario starts with a fresh database and a fixed date. The caller is a deterministic script, not a second model. Pass criteria are based on the resulting database and session state, with a few checks on the wording. Every transcript is also reviewed manually, because automated checks can miss a defect.</p>
-        <p class="muted">These samples are too small to establish reliability. They were useful for finding defects and measuring latency and cost under the tested conditions. The scripted caller is more cooperative than real callers, only one model configuration was evaluated, and the text calls include recognition errors only where the script simulates them. Costs cover Claude only, and are calculated from token counts at list prices.</p>
+        <p class="muted">These samples are too small to establish reliability. They were useful for finding defects and measuring latency and cost under the tested conditions. The scripted caller is more cooperative than real callers, only one model configuration was evaluated, and the text calls include recognition errors only where the script simulates them. Text call costs cover Claude only, and are calculated from token counts at list prices.</p>
       </div>
       <div>
         <h2 id="repeat">Reproducing the results</h2>

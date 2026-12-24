@@ -134,7 +134,7 @@ ADRS = sorted((ROOT / "docs/adr").glob("0*.md"))
 
 def test_the_decision_records_say_where_their_reasons_come_from():
     index = (ROOT / "docs/adr/README.md").read_text(encoding="utf-8")
-    assert len(ADRS) == 12
+    assert len(ADRS) == 14
     marks = []
     for file in ADRS:
         text = file.read_text(encoding="utf-8")
@@ -145,11 +145,11 @@ def test_the_decision_records_say_where_their_reasons_come_from():
             assert commit in KNOWN_COMMITS, commit
         marks.append(mark)
     page = (pages.WEB / "pages/architecture.html").read_text(encoding="utf-8")
-    assert "For ten, the reasoning was documented during development" in page and marks.count("documented during development") == 10
+    assert "For twelve, the reasoning was documented during development" in page and marks.count("documented during development") == 12
 
 
 # Checked against git by hand; the tests must also run from a copy without history.
-KNOWN_COMMITS = {"67ae63e", "db39a32", "16ab036", "c6a776d", "5c2cd33", "76ef8ba", "22ae3ad", "1c71847"}
+KNOWN_COMMITS = {"67ae63e", "db39a32", "16ab036", "c6a776d", "5c2cd33", "76ef8ba", "22ae3ad", "1c71847", "f71d893", "6cce9b2", "5be12bf"}
 
 
 @pytest.mark.parametrize("file", [ROOT / "docs/adr/README.md", ROOT / "docs/CASE_STUDY.md", *ADRS], ids=lambda f: f.name)

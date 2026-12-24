@@ -11,6 +11,7 @@
 .diagram { margin: 32px 0 0; }
 .diagram svg { display: block; width: 100%; height: auto; font-size: 14px; }
 .diagram svg text { fill: var(--ink); text-anchor: middle; }
+.diagram svg text.end { text-anchor: end; }
 .diagram svg text.start, .diagram svg .servername { text-anchor: start; }
 .diagram .t { font-size: 16px; font-weight: 700; }
 .diagram .server { fill: var(--deep); }

@@ -1286,6 +1286,15 @@ the review found rules that only the page's JavaScript kept, or that a phone tra
   (`WEBSITE_SHARE_USD`). The page then hides the number. The daily cap is unchanged.
 - **Greeting.** The usual one sounds like a real clinic. A public line says that it is a demo (`PUBLIC_GREETING`).
 
+### Pages brought up to date with the telephone (2026-12-23, tested offline and in Chrome)
+- **Demo page.** While the line is public and has budget, the number comes first and the browser call second. `/api/config`
+  gives `phone_line` (`open`, `closed` or `approved`), so the page can say who may call. Without a number it is unchanged.
+- **Evaluations.** The telephone section is built from the saved timings of the five calls, like the other sections. The
+  stage timings were added to that file from the same server log.
+- **Browser and telephone delays stay apart.** The browser's ends at the first sound, and the telephone's when audio leaves
+  the server.
+- **Decision records 13 and 14** cover the shared session and unclear read-backs.
+
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`. Outside public
   mode a burst of new sessions can still evict live ones (cap of 50, oldest first).

@@ -318,6 +318,102 @@
    }
   ]
  },
+ "phone": {
+  "date": "2026-12-23",
+  "commit": "030fd3f",
+  "turns": 42,
+  "seconds": 644,
+  "median_ms": 2920.5,
+  "min_ms": 1705,
+  "max_ms": 6464,
+  "over_4s": 7,
+  "median_parts_ms": {
+   "endpointing_ms": 1280.0,
+   "request_ms": 1175.0,
+   "speech_start_ms": 238.5
+  },
+  "emergency_ms": 1752,
+  "cost_usd": 0.57,
+  "histogram": [
+   {
+    "from_s": 0.0,
+    "to_s": 1.0,
+    "count": 0
+   },
+   {
+    "from_s": 1.0,
+    "to_s": 2.0,
+    "count": 3
+   },
+   {
+    "from_s": 2.0,
+    "to_s": 3.0,
+    "count": 20
+   },
+   {
+    "from_s": 3.0,
+    "to_s": 4.0,
+    "count": 12
+   },
+   {
+    "from_s": 4.0,
+    "to_s": 5.0,
+    "count": 3
+   },
+   {
+    "from_s": 5.0,
+    "to_s": 6.0,
+    "count": 2
+   },
+   {
+    "from_s": 6.0,
+    "to_s": 7.0,
+    "count": 2
+   }
+  ],
+  "calls": [
+   {
+    "name": "booking",
+    "turns": 18,
+    "seconds": 303,
+    "median_ms": 3147.0,
+    "max_ms": 6464,
+    "cost_usd": 0.25
+   },
+   {
+    "name": "interrupted read-back",
+    "turns": 6,
+    "seconds": 75,
+    "median_ms": 2290.5,
+    "max_ms": 3645,
+    "cost_usd": 0.08
+   },
+   {
+    "name": "emergency",
+    "turns": 3,
+    "seconds": 50,
+    "median_ms": 2739,
+    "max_ms": 3819,
+    "cost_usd": 0.05
+   },
+   {
+    "name": "hang-up",
+    "turns": 7,
+    "seconds": 106,
+    "median_ms": 2628,
+    "max_ms": 3623,
+    "cost_usd": 0.1
+   },
+   {
+    "name": "no appointments",
+    "turns": 8,
+    "seconds": 110,
+    "median_ms": 3140.5,
+    "max_ms": 4374,
+    "cost_usd": 0.09
+   }
+  ]
+ },
  "changes": {
   "medical": {
    "question": "Should I double my blood pressure medication?",
@@ -371,5 +467,5 @@
    "note": "Synthetic voices. The page now adds this noise"
   }
  ],
- "offline_tests": 1278
+ "offline_tests": 1286
 }

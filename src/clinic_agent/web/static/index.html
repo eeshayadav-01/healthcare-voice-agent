@@ -50,10 +50,10 @@
     <div class="stage">
       <section class="intro" data-in="before">
         <h1>A voice AI agent for healthcare operations.</h1>
-        <p class="lead">A real-time AI receptionist that manages patient registration, appointment scheduling, and cancellations through natural conversation, with built-in safety controls and failure recovery.</p>
+        <p class="lead">A real-time AI receptionist that manages patient registration, appointment scheduling, and cancellations through natural conversation, by telephone or in the browser, with built-in safety controls and failure recovery.</p>
         <dl class="built">
           <dt>Built by</dt><dd class="who">Eesha Bandaru</dd>
-          <dt>Built with</dt><dd>Claude Opus 5.5, Deepgram Flux and Aura-2, Python, FastAPI, WebSockets, SQLite</dd>
+          <dt>Built with</dt><dd>Claude Opus 5.5, Deepgram Flux and Aura-2, Twilio, Python, FastAPI, WebSockets, SQLite</dd>
         </dl>
       </section>
 
@@ -69,11 +69,20 @@
             <div id="stateText" role="status">Ready to take your call</div>
             <div id="stateHint">Your browser will ask for the microphone</div>
           </div>
+          <!-- Shown by the script while anyone may call the number. -->
+          <div id="phoneLine" class="phoneline" data-in="before" hidden>
+            <p id="phoneSpot"></p>
+            <p class="small">A demo line with made-up patients. Please don't share real details.</p>
+            <dl>
+              <div><dt>A question</dt><dd>“What time do you open?”</dd></div>
+              <div><dt>A change</dt><dd>“This is Maria Garcia, born July 22, 1990. Please cancel my appointment.”</dd></div>
+            </dl>
+          </div>
           <div class="row" data-in="before">
             <button id="startBtn" class="pill bright big">Start call</button>
             <button id="typeBtn" class="pill">Type instead</button>
           </div>
-          <p id="phoneLine" class="phoneline" data-in="before" hidden>Or call <b id="phoneSpot"></b> from your phone.<span>Demo line. Use made-up details only.</span></p>
+          <p id="phoneNote" class="small" data-in="before" hidden></p>
           <div class="row controls" data-in="during">
             <button id="micBtn" class="pill" title="Space">Mute</button>
             <button id="stopBtn" class="pill bright" title="Esc" disabled>Interrupt</button>
@@ -146,14 +155,15 @@
     <section class="metrics" data-in="before" aria-label="Measured results">
       <div><b data-metric="passed">18 of 19</b><strong>text evaluation calls passed</strong><span>Live model, scripted callers, Dec 22. The remaining failure was traced to the evaluation harness. <a href="/evaluations#text">Results</a></span></div>
       <div><b data-metric="text">1.1 s</b><strong>median reply, text evaluation</strong><span>86 turns, Dec 22, speech not included</span></div>
-      <div><b data-metric="voice">3.7 s</b><strong>median reply, by voice</strong><span>16 turns in 3 calls, one speaker. <a href="/evaluations#voice">How it was measured</a></span></div>
+      <div><b data-metric="voice">3.7 s</b><strong>median reply, browser voice</strong><span>16 turns in 3 calls, one speaker, up to the first sound. <a href="/evaluations#voice">Details</a></span></div>
+      <div><b data-metric="phone">2.9 s</b><strong>median reply, telephone</strong><span>42 replies in 5 calls, one caller, at the server. Not comparable with browser voice. <a href="/evaluations#telephone">Details</a></span></div>
       <div><b data-metric="cost">$0.024</b><strong>Claude cost per text evaluation call</strong><span>Average, speech not included</span></div>
-      <div><b data-metric="tests">1278</b><strong>offline tests</strong><span>No network or API key needed</span></div>
+      <div><b data-metric="tests">1286</b><strong>offline tests</strong><span>No network or API key needed</span></div>
     </section>
 
     <section class="try" data-in="before" aria-labelledby="tryTitle">
       <h2 id="tryTitle">Guided test scenarios</h2>
-      <p class="lead">Twelve guided calls that exercise consent, identity, turn-taking, failure recovery and safety. Use only the synthetic caller profiles: in a voice call, audio is sent to Deepgram for transcription.</p>
+      <p class="lead">Twelve guided calls that exercise consent, identity, turn-taking, failure recovery and safety. Use only the synthetic caller profiles: in a voice call, audio is sent to Deepgram for transcription, and telephone calls also pass through Twilio.</p>
       <div class="library">
         <div id="scnList" class="scnlist"></div>
         <article id="scnCard" class="scncard" aria-labelledby="scnName" hidden>
