@@ -2,6 +2,8 @@
 
 import json
 import re
+import sys
+from pathlib import Path
 from statistics import median
 
 import pytest
@@ -11,6 +13,9 @@ from clinic_agent.agent import engine
 from clinic_agent.config import PROJECT_ROOT, REPORT_PATH
 from clinic_agent.tools import executor
 from clinic_agent.web import pages
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evals"))
+import turn_wait  # noqa: E402
 
 TEXT = (PROJECT_ROOT / pages.CASE_STUDY).read_text(encoding="utf-8")
 FLAT = " ".join(TEXT.split())
@@ -47,10 +52,11 @@ def claims() -> list[str]:
     t, v, c, ch = R["text"], R["voice"], R["comparison"], R["changes"]
     part, m, p, old, new = v["median_parts_ms"], ch["medical"], ch["planning_notes"], c["old"], c["new"]
     clips = {x["what"]: x["result"].rsplit(" ", 1)[0].replace(" cut", "") for x in R["from_notes"]}
+    wait = turn_wait.results(json.loads(turn_wait.SAVED.read_text(encoding="utf-8")))["without a pause"]
     before, after = clips["A lone yes or no, after silence"], clips["The same, with faint noise added"]
     return [
         f"{t['passed']} of {t['scenarios']} live text calls passed", f"the median delay was {s(v['median_ms'])} over {v['turns']} turns",
-        f"holds a turn for {turns.GRACE_S:g} s by default, {turns.YES_HOLD_S:g} s after a yes to a read-back, and {turns.DETAIL_HOLD_S:g} s during an incomplete",
+        f"holds a turn for {turns.GRACE_S:g} s by default, {turns.COMPLETE_HOLD_S:g} s after a complete answer such as a question or a full birth date, {turns.YES_HOLD_S:g} s after a yes to a read-back, and {turns.DETAIL_HOLD_S:g} s during an incomplete",
         f"Flux lost {before} lone yes or no clips", f"it lost {after}, so", f"{clips['Names spelled slowly']} synthetic clips were cut short",
         f"limit a turn to {engine.MAX_TOOL_ROUNDS} rounds of tool calls and {engine.TURN_DEADLINE_S:g} seconds",
         f"in {t['scenarios']} scenarios", f"answered properly in {m['before_proper']} of {m['before_calls']} calls", f"{m['after_proper']} of {m['after_calls']} calls answered properly",
@@ -63,6 +69,8 @@ def claims() -> list[str]:
         f"${t['cost_per_call_usd']:.3f} on average | {t['scenarios']} calls",
         f"median {s(v['median_ms'])}, range {v['min_ms'] / 1000:.1f} to {s(v['max_ms'])} | {v['turns']} turns in {v['calls']} calls, one speaker",
         f"a median delay of {s(v['median_ms'])}", f"remains {t['passed']} of {t['scenarios']}", "one run passed 19 of 19 while",  # checked below
+        f"reduced that wait to {turns.COMPLETE_HOLD_S:g} s", f"shortened {wait['shortened']} of {wait['timed']} turns",
+        f"average wait from {wait['mean_old_s']:.2f} s to {wait['mean_new_s']:.2f} s",
         "the 5 second limit", *phone_claims(),
     ]
 

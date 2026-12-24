@@ -160,6 +160,26 @@ The delay includes the deliberate wait for a caller who may not have finished
 comparable with the text latency above: different calls, different code, and
 speech on both ends.
 
+### A shorter wait after complete answers
+
+Since 2026-12-24 the server waits 0.4 s instead of 0.9 s after an answer that is complete: a question, a full
+birth date or a goodbye. A yes, a spelling, a phone number and anything said to a read-back wait as long as before.
+
+`turn_wait.py` played 88 synthetic clips in telephone format to Deepgram Flux once, and applied both rules to the
+same [recording](voice/turn-wait.json):
+
+| Synthetic clips | Old rule | New rule |
+|---|---|---|
+| Spoken without a pause: cut short | 1 of 64 | 1 of 64 |
+| Spoken without a pause: average wait (63 not cut) | 1.05 s | 0.86 s |
+| With a 0.7 s pause added in the middle: cut short | 19 of 24 | 20 of 24 |
+
+The new rule shortened 24 of the 63 waits. The additional cut was "Can I move my appointment? ... It's on Wednesday."
+The high count with an added pause applies to both rules: a caller who stops for that long is often taken to be finished.
+An earlier version also shortened the wait after a plain yes. It cut "Yes. What are your hours?" and was dropped.
+This is the wait only, with synthetic voices. The browser and telephone delays above were measured before the change and
+have not been measured again.
+
 ### All runs
 
 The code changed between runs; each row is one run of the suite (or of

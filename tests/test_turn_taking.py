@@ -4,14 +4,22 @@ turn that is plainly incomplete is held and joined with what comes next.
 The pieces below are what Flux returned on 2026-12-22 for synthetic slow speech.
 """
 
+import json
+import sys
+from pathlib import Path
+
 import pytest
 
-from clinic_agent.turns import DETAIL_HOLD_S, GRACE_S, UNMARKED_NO_S, YES_HOLD_S, hold_seconds, unmarked_seconds
+from clinic_agent.turns import COMPLETE_HOLD_S, DETAIL_HOLD_S, GRACE_S, UNMARKED_NO_S, YES_HOLD_S, hold_seconds, unmarked_seconds
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evals"))
+import turn_wait  # noqa: E402
 
 PHONE = "Thanks. What's the best phone number to reach you?"
 SPELL = "Could you spell your last name for me, one letter at a time?"
 BIRTH = "And what's your date of birth?"
 OPEN = "How can I help you today?"
+NAME_AND_BIRTH = "Could I have your full name and date of birth?"
 
 
 @pytest.mark.parametrize(
@@ -64,23 +72,51 @@ def test_a_no_or_a_whole_phone_number_is_not_delayed(text, asked):
     "text, asked",
     [
         ("This is James Wilson.", OPEN),  # "..., born November second" was still to come
-        ("What are your hours?", OPEN),
         ("Yes.", OPEN),
-        ("March fourteenth nineteen eighty five.", BIRTH),
-        ("November 2nd, 1972", BIRTH),
-        ("3/14/1985", BIRTH),
+        ("March fourteenth nineteen eighty", BIRTH),  # "five" may follow
+        ("March fourteenth two thousand", BIRTH),
+        ("3/14/85", BIRTH),
+        ("November 2nd, 1972", NAME_AND_BIRTH),  # the name may follow
         ("I'd rather not say that right now", BIRTH),
         ("Tuesday at 9 a.m.", OPEN),
         ("nine a m", OPEN),
         ("Thursday at nine", OPEN),
         ("March 14th", OPEN),  # a day to book, not a birth date
-        ("Can I talk to a real person?", OPEN),
     ],
 )
 def test_other_answers_get_a_short_grace(text, asked):
     # Flux cut 13 of 48 ordinary synthetic sentences at a comma; the rest came within 0.76 s.
     assert hold_seconds(text, asked, confirming=False) == GRACE_S
     assert 0.8 <= GRACE_S < YES_HOLD_S < DETAIL_HOLD_S
+
+
+@pytest.mark.parametrize(
+    "text, asked",
+    [
+        ("What are your hours?", OPEN),
+        ("Can I talk to a real person?", OPEN),
+        ("March fourteenth nineteen eighty five.", BIRTH),
+        ("November 2nd, 1972", BIRTH),
+        ("3/14/1985", BIRTH),
+        ("James Wilson, November second nineteen seventy two.", NAME_AND_BIRTH),
+    ],
+)
+def test_a_complete_answer_waits_only_briefly(text, asked):
+    assert hold_seconds(text, asked, confirming=False) == COMPLETE_HOLD_S < GRACE_S
+
+
+@pytest.mark.parametrize("text", ["yes", "Yes, please.", "Yes, go ahead?", "What time was that again?"])
+def test_nothing_said_to_a_read_back_gets_the_brief_wait(text):
+    assert hold_seconds(text, "To confirm, ... Shall I go ahead?", confirming=True) >= GRACE_S
+
+
+def test_the_brief_wait_cuts_no_new_sentence_in_the_saved_recording():
+    data = json.loads(turn_wait.SAVED.read_text(encoding="utf-8"))
+    plain, paused = (turn_wait.results(data)[k] for k in ("without a pause", "with a pause"))
+    assert data["failed"] == [] and (plain["compared"], paused["compared"]) == (64, 24)
+    assert plain["newly_cut"] == [] and (plain["shortened"], plain["timed"]) == (24, 63)
+    assert (plain["mean_old_s"], plain["mean_new_s"]) == (1.05, 0.86)
+    assert len(paused["newly_cut"]) == 1  # the known cost, also in evals/README.md
 
 
 def test_a_name_without_the_birth_date_that_was_asked_for_is_held():
@@ -138,4 +174,4 @@ def test_what_counts_when_flux_never_calls_it_a_turn(text, asked, wait):
 @pytest.mark.parametrize("asked", [
     "How do you spell your last name?", "What's your date of birth?", "What's a good phone number?", "Have a good day!"])
 def test_a_goodbye_is_not_held_like_an_unfinished_answer(asked):
-    assert hold_seconds("Okay, bye.", asked, confirming=False) == GRACE_S
+    assert hold_seconds("Okay, bye.", asked, confirming=False) == COMPLETE_HOLD_S
