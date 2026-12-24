@@ -44,7 +44,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator
 
-from clinic_agent.agent.guardrails import name_words, spelled_words
+from clinic_agent.agent.guardrails import name_with_lost_letter, name_words, spelled_words
 from clinic_agent.agent.state import PendingOperation, SessionState
 from clinic_agent.backend.models import CLOCK_TIME, ErrorCode, PartOfDay, VisitType
 from clinic_agent.clinic_calendar import upcoming_closures
@@ -497,6 +497,13 @@ class ToolExecutor:
         covered = spelled_words(first + last, self.state.spelled)
         missing = [label for label, indexes in (("first", range(len(first))), ("last", range(len(first), len(first + last))))
                    if not indexes or not set(indexes) <= covered]
+        if (name := self._name_to_offer(first + last, covered)) is not None:
+            return error(
+                ErrorCode.SPELLING_REQUIRED,
+                f"The caller said the name {name.capitalize()}, but the letters heard lack one that is easily lost in "
+                f"speech. Ask only this: \"Is that {name.capitalize()}, spelled {_spelled(name)}?\" If they say yes, "
+                "call register_patient with those letters. If not, use the letters they give.",
+            )
         if missing:
             what = "first and last name" if len(missing) == 2 else f"{missing[0]} name"
             then = ", then their last name in the next turn" if len(missing) == 2 else ""
@@ -529,6 +536,21 @@ class ToolExecutor:
                 op.idempotency_key = u.key
             self.state.drop_unresolved("retried" if op.idempotency_key else "superseded")
         return self._awaiting(self.state.propose(op))
+
+    def _name_to_offer(self, words: list[str], covered: set[int]) -> str | None:
+        """A name the caller said whose spelling seems to have lost a letter, and who hasn't been asked about it yet.
+
+        The model may pass the letters as heard ("Noh") or the name as said ("Noah").
+        """
+        state = self.state
+        for i, word in enumerate(words):
+            if i in covered:
+                name = name_with_lost_letter(word, state.words_said)
+            else:
+                name = word if any(name_with_lost_letter(run, {word}) for run in state.spelled) else None
+            if name and name not in state.spelled and state.must_offer_spelling(name):
+                return name
+        return None
 
     async def _commit_verify(self, op: PendingOperation) -> dict:
         if self._locked_out:

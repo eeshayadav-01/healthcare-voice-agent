@@ -10,7 +10,8 @@ medicine practice. Callers talk to it in the browser (speech by Deepgram); it bo
 and cancels appointments, answers clinic questions, and hands off to staff.
 It does not give medical advice, and it escalates emergencies with a fixed
 script before the model is involved. It can also answer a phone number through
-Twilio ([docs/PHONE.md](docs/PHONE.md)). That is off by default and has not been measured on live calls.
+Twilio ([docs/PHONE.md](docs/PHONE.md)). That is off by default. Five live test calls
+had a median delay of 2.9 s and no unconfirmed changes, but one spelled name took three read-backs.
 
 > **Portfolio project. All data is synthetic.** Identity checks are
 > simulated (name + date of birth); that is not real authentication. The
@@ -24,7 +25,7 @@ bookings), truthful outcome reporting, and deterministic 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 1250, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 1268, no API key and no network (`uv run pytest`) |
 | Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Live voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
 | Case study | [docs/CASE_STUDY.md](docs/CASE_STUDY.md): design decisions, failure analysis, measured results and limitations |
@@ -181,7 +182,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 1250 deterministic tests, no API calls
+uv run pytest                          # 1268 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; logs spend)
 ```
 
@@ -255,11 +256,11 @@ reliability claim.
 The full list is in [ENGINEERING_NOTES.md §9](ENGINEERING_NOTES.md). The main ones:
 
 - Simulated identity check (name + DOB), not authentication.
-- Browser voice is half-duplex. Phone calls are tested with stand-ins only, not yet measured
-  live ([their limits](docs/PHONE.md#known-limits)). A turn is held for about a
+- Browser voice is half-duplex. Phone calls were tested live in five calls by one
+  caller, and spelling names was the weak point ([results and limits](docs/PHONE.md#results-2026-12-23)). A turn is held for about a
   second in case the caller goes on (3 s in the middle of a phone number or a
-  spelling), which adds to the delay. The voice delay was measured on 16 turns by one
-  speaker only.
+  spelling), which adds to the delay. The browser voice delay was measured on 16 turns by
+  one speaker only.
 - Small live evaluation: 19 scripted text scenarios with a cooperative scripted
   caller, a few runs, and one model/effort setting.
 - Emergency detection is keyword-based with the model as backstop (it can

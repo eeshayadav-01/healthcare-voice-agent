@@ -224,7 +224,23 @@ Text and voice were measured separately, with different calls and different vers
 
 The failed scenario was `duplicate_yes`. The agent asked whether the caller was a new patient, and the scripted caller had no response defined for that question. It continued with its remaining lines, and the conversation never reached a booking. The agent correctly reported that nothing had been booked. I added the missing response to the harness, and the scenario passed one rerun. The published result remains 18 of 19.
 
-Telephone calls have no live measurements yet. The offline tests use stand-ins for Twilio, Deepgram and Claude. To check the tests themselves, I introduced 41 deliberate faults, one at a time. The first run missed six, which exposed weak assertions. After I strengthened them, every fault was detected. A separate review then found defects that both the tests and the deliberate faults had missed, including one in which a quiet echo of "Shall I go ahead?" could confirm a change. Each now has a regression test. Delay, spelling accuracy and echo can only be measured on real calls, and the [phone guide](PHONE.md) defines that test.
+The offline telephone tests use stand-ins for Twilio, Deepgram and Claude. To check the tests themselves, I introduced 41 deliberate faults, one at a time. The first run missed six, which exposed weak assertions. After I strengthened them, every fault was detected. A separate review then found defects that both the tests and the deliberate faults had missed, including one in which a quiet echo of "Shall I go ahead?" could confirm a change. Each now has a regression test.
+
+I then made the five test calls defined in the [phone guide](PHONE.md) through Twilio on December 23, as the only caller, using one handset:
+
+| Test call | Outcome | Median delay | Estimated cost |
+|---|---|---|---|
+| Book with a spelled name | Booked. The name was right on the third read-back; the target was two | 3.1 s | $0.25 |
+| Say yes during the cancellation read-back | Nothing was cancelled until the details had been read in full and confirmed | 2.3 s | $0.08 |
+| Report chest pain | The 911 message started after 1.8 s and continued when I spoke over it. Nothing was booked | 2.7 s | $0.05 |
+| Hang up during a read-back | The appointment was not moved | 2.6 s | $0.10 |
+| Ask about appointments | The first identity check failed; the second succeeded | 3.1 s | $0.09 |
+
+Across the 42 replies, the median delay was 2.9 s and the longest was 6.5 s. Seven took more than 4 s. The server measures this delay up to the moment audio leaves it, so the caller waits slightly longer. No call produced a wrong or unconfirmed change. The [measurements](../evals/manual/2026-12-23-phone-calls.json) are in the repository.
+
+Spelling missed its target. The agent repeatedly heard "Noah" as N, O, H, possibly because "A, H" runs together when spoken. The read-back exposed the error each time, so the wrong name was never registered, but the correction took about two and a half minutes. The prompt already told the model to offer its best guess when the letters did not match the name, but nothing enforced it. The application now does: when the caller has said a name and the letters lack an A or E that is easily lost beside a similar-sounding letter, it refuses to continue until the agent has asked, for example, "Is that Noah, spelled N-O-A-H?" The change is tested offline and has not yet been measured on a call.
+
+In two other calls, a reply to a complete read-back did not count as a clear yes, and the agent asked again. The logs do not store what callers say, so I could not determine the cause.
 
 These samples are too small to establish reliability. They were useful for finding defects and measuring latency and cost under the tested conditions. The [Evaluations page](../src/clinic_agent/web/pages/evaluations.html) documents the sources, the comparison between runs and the limitations.
 
@@ -242,7 +258,7 @@ Current limitations:
 
 - Identity verification is simulated.
 - In the browser, callers cannot interrupt by voice.
-- Telephone support has not been measured on live calls. Phone audio carries less detail than a browser microphone, which may make spelling less reliable.
+- Spelling names by telephone is unreliable: one name needed three read-backs in the live test. Telephone results come from five calls by one caller on one handset, and speakerphone was not tested.
 - On the telephone, echo detection relies on estimated timing, constant background speech can prevent confirmation, and words spoken while the agent is thinking are not heard.
 - A caller's number can be forged. It limits who may call the demo and is never used as identity.
 - Voice responses are still slow for a conversation, with a median delay of 3.7 s.
@@ -253,8 +269,8 @@ Current limitations:
 
 Planned work, in order of priority:
 
-1. Measure live telephone calls: delay, spelling accuracy and echo.
-2. Repeat the voice measurements with more speakers and realistic background noise.
+1. Repeat the spelling test call to measure the new spelling question, and extend it to other letters that are easily confused, such as M and N.
+2. Repeat the browser and telephone measurements with more speakers, realistic background noise and a speakerphone.
 3. Reduce the voice delay, starting with end-of-turn detection.
 4. For a real clinic deployment: add production authentication, a separate queue for staff requests, and clinical and privacy reviews before any patient use.
 
