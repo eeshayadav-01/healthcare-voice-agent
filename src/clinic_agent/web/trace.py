@@ -329,6 +329,11 @@ class Trace:
         elif event == "handoff_recorded":
             self.handoff_recorded = True
 
+    @property
+    def outcome_unknown(self) -> bool:
+        """Something was sent to be saved, and nobody knows whether it was."""
+        return bool(self._unknown) or self._handoff_unknown
+
     def end(self, by: str) -> None:
         """The first ending counts: it fixes the length of the call."""
         if self.ended_ms is None:

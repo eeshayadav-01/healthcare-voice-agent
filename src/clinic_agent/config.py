@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from anthropic import AnthropicError
 from anthropic.lib.credentials import default_credentials
@@ -16,6 +19,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 FAQ_PATH = PROJECT_ROOT / "data" / "clinic_faq.yaml"
 SCENARIOS_PATH = PROJECT_ROOT / "data" / "scenarios.yaml"
 REPORT_PATH = PROJECT_ROOT / "data" / "evaluation_report.json"
+
+
+@dataclass(frozen=True)
+class PhoneSettings:
+    """Calls through Twilio (phone/routes.py). Nothing here may be printed or logged."""
+
+    auth_token: str = field(repr=False)  # checks that a request comes from Twilio
+    url: str  # this server's public address, exactly as Twilio uses it: https://example.com
+    callers: frozenset[str] = field(repr=False)  # who may call, as +15551234567
 
 
 @dataclass(frozen=True)
@@ -43,6 +55,7 @@ class Settings:
     daily_cap_usd: float = 2.0
     spend_path: Path = PROJECT_ROOT / "var" / "spend.db"  # on a disk that survives restarts
     client_ip_header: str | None = None  # the header the host's proxy puts the caller's address in
+    phone: PhoneSettings | None = None  # None: no phone support
 
 
 def _daily_cap() -> float:
@@ -50,6 +63,29 @@ def _daily_cap() -> float:
     if not math.isfinite(cap) or cap < 0:
         raise ValueError("CLINIC_DAILY_CAP_USD must be 0 or more")
     return cap
+
+
+def _phone(public: bool, voice: bool) -> PhoneSettings | None:
+    """Phone support needs everything. A mistake turns it off and leaves the website running."""
+    names = ("TWILIO_AUTH_TOKEN", "CLINIC_PHONE_URL", "CLINIC_PHONE_CALLERS")
+    token, url, callers = (os.getenv(name, "").strip() for name in names)
+    if not (token or url or callers):
+        return None
+    numbers = frozenset(n for n in re.split(r"[,\s]+", callers) if n)
+    try:
+        parts = urlsplit(url)
+        good_url = parts.scheme == "https" and bool(parts.hostname) and url.rstrip("/") == f"https://{parts.netloc}"
+    except ValueError:
+        good_url = False
+    problems = {
+        "TWILIO_AUTH_TOKEN": not token, "CLINIC_PHONE_URL": not good_url,
+        "CLINIC_PHONE_CALLERS": not numbers or not all(re.fullmatch(r"\+[1-9]\d{7,14}", n) for n in numbers),
+        "CLINIC_PUBLIC": not public, "DEEPGRAM_API_KEY": not voice,
+    }
+    if wrong := [name for name, bad in problems.items() if bad]:
+        logging.getLogger(__name__).warning("Phone support is off. Missing or not valid: %s", ", ".join(wrong))
+        return None
+    return PhoneSettings(token, url.rstrip("/"), numbers)
 
 
 def load_settings() -> Settings:
@@ -73,6 +109,7 @@ def load_settings() -> Settings:
         daily_cap_usd=_daily_cap(),
         spend_path=Path(os.getenv("CLINIC_SPEND_PATH", PROJECT_ROOT / "var" / "spend.db")),
         client_ip_header=os.getenv("CLINIC_CLIENT_IP_HEADER", "").strip().lower() or None,
+        phone=_phone(public, bool(os.getenv("DEEPGRAM_API_KEY", "").strip())),
     )
 
 

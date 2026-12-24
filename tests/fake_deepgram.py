@@ -78,3 +78,6 @@ class FakeDeepgram:
                 yield chunk
         finally:
             self.speech_closed += 1
+
+    def for_phone(self) -> FakeDeepgram:
+        return self

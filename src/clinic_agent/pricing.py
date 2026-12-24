@@ -1,11 +1,14 @@
 """Published prices, for cost estimates. The only place prices are written down.
 
 Checked on PRICED_ON against platform.claude.com/docs/en/about-claude/pricing
-and deepgram.com/pricing (pay as you go). Estimates leave out discounts, credits
+and deepgram.com/pricing (pay as you go). Twilio: twilio.com/en-us/voice/pricing/us,
+checked on 2026-12-23. Estimates leave out discounts, credits
 and taxes, so they are not the bill.
 """
 
 from __future__ import annotations
+
+import math
 
 PRICED_ON = "2026-12-22"
 
@@ -18,6 +21,7 @@ CLAUDE = {
     "claude-opus-4-8": {"input": 5.00, "output": 25.00, "cache_read": 0.50, "cache_write": 6.25},
 }
 FLUX_PER_MINUTE = 0.0065  # audio sent to be transcribed; a promotional price, "was $0.0077"
+TWILIO_PER_MINUTE = 0.0085 + 0.0044  # receiving a call on a US local number, and its audio stream
 AURA_PER_1000_CHARS = 0.030  # text sent to be spoken, even if playback is cut off
 
 TOKEN_FIELDS = {
@@ -38,6 +42,11 @@ def claude_usd(model: str, usage: dict) -> float | None:
 
 def listening_usd(audio_seconds: float) -> float:
     return audio_seconds / 60 * FLUX_PER_MINUTE
+
+
+def phone_usd(seconds: float) -> float:
+    """Twilio's part of a call. Every minute that was started is billed in full."""
+    return max(1, math.ceil(seconds / 60)) * TWILIO_PER_MINUTE
 
 
 def speech_usd(characters: int) -> float:

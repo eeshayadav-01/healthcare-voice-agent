@@ -132,3 +132,18 @@ async def test_a_message_that_cannot_be_read_is_a_failure_with_a_label(message):
 
     with pytest.raises(VoiceUnavailable, match="bad_message"):
         await FluxConnection(Socket()).recv()
+
+
+@pytest.mark.parametrize("phone", [False, True])
+async def test_a_phone_gets_the_format_twilio_plays_and_the_page_its_own(phone):
+    seen = []
+
+    def handler(request):
+        seen.append(dict(request.url.params))
+        return httpx.Response(200, content=b"\1\2")
+
+    deepgram = tts(handler).for_phone() if phone else tts(handler)
+    assert b"".join([c async for c in deepgram.speak("Hi.")]) == b"\1\2"
+    expected = ("mulaw", "8000") if phone else ("linear16", "24000")
+    assert (seen[0]["encoding"], seen[0]["sample_rate"]) == expected
+    assert seen[0]["container"] == "none" and seen[0]["mip_opt_out"] == "true"

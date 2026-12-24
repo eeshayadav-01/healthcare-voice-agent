@@ -9,7 +9,8 @@ A voice AI receptionist for **Sunrise Family Clinic**, a fictional family
 medicine practice. Callers talk to it in the browser (speech by Deepgram); it books, reschedules
 and cancels appointments, answers clinic questions, and hands off to staff.
 It does not give medical advice, and it escalates emergencies with a fixed
-script before the model is involved.
+script before the model is involved. It can also answer a phone number through
+Twilio ([docs/PHONE.md](docs/PHONE.md)). That is off by default and has not been measured on live calls.
 
 > **Portfolio project. All data is synthetic.** Identity checks are
 > simulated (name + date of birth); that is not real authentication. The
@@ -23,7 +24,7 @@ bookings), truthful outcome reporting, and deterministic 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 1035, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 1212, no API key and no network (`uv run pytest`) |
 | Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Live voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
 | Case study | [docs/CASE_STUDY.md](docs/CASE_STUDY.md): design decisions, failure analysis, measured results and limitations |
@@ -40,6 +41,7 @@ bookings), truthful outcome reporting, and deterministic 911/988 escalation.
 flowchart LR
     subgraph Transports
         B["Browser voice UI<br/>(microphone and playback,<br/>half-duplex)"]
+        P["Phone through Twilio<br/>(off by default,<br/>interrupt by speaking)"]
         C[Text CLI]
         E[Live eval harness]
     end
@@ -56,7 +58,8 @@ flowchart LR
         F[FastAPI] --> S[ClinicService] --> Q[(SQLite)]
     end
     B <-->|audio, via our server| V["Deepgram<br/>Flux (listening)<br/>Aura-2 (speaking)"]
-    B & C & E -->|text| G --> A --> L
+    P <-->|audio, via our server| V
+    B & P & C & E -->|text| G --> A --> L
     L -->|tool calls| X -->|HTTP| F
     L -.-> D
 ```
@@ -178,7 +181,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 1035 deterministic tests, no API calls
+uv run pytest                          # 1212 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; logs spend)
 ```
 
@@ -188,7 +191,7 @@ executor's safety rules, and the engine driven by a scripted "model" that
 makes deliberate mistakes (confirming too early, confirming twice, timing
 out). The browser's own voice logic is tested with Node's built-in runner,
 called from pytest (skipped if Node isn't installed). Deepgram is replaced
-by a fake, so no test uses the network.
+by a fake, and so is Twilio: no test uses the network.
 
 The live suite drives the real model through booking, rescheduling,
 cancelling, the two Maria Garcias, Catherine/Katherine, Patel/Patil, a slot
@@ -221,6 +224,8 @@ reliability claim.
 
 **As a public demo** (Docker, or Fly.io): [docs/HOSTING.md](docs/HOSTING.md).
 
+**By phone** (Twilio), with setup steps and test calls: [docs/PHONE.md](docs/PHONE.md).
+
 ## Configuration
 
 `.env` (see `.env.example`):
@@ -240,16 +245,18 @@ reliability claim.
 | `CLINIC_ENABLE_FAULTS` | `true` | Demo-only outage switch |
 | `CLINIC_EXPOSE_BACKEND` | `false` | Mount the mock backend at `/clinic`. It has no authentication and trusts any patient id: debugging only |
 | `CLINIC_PUBLIC` | `false` | For a public host: spending cap, separate data per visitor and limits on calls ([docs/HOSTING.md](docs/HOSTING.md)). Turns `CLINIC_ENABLE_ADMIN` and `CLINIC_EXPOSE_BACKEND` off |
-| `CLINIC_DAILY_CAP_USD` | `2` | Public mode: the most to spend per day on Claude and Deepgram. `0` closes the demo |
+| `CLINIC_DAILY_CAP_USD` | `2` | Public mode: the most to spend per day on Claude, Deepgram and Twilio calls. `0` closes the demo |
 | `CLINIC_SPEND_PATH` | `var/spend.db` | Public mode: where the day's total is kept |
 | `CLINIC_CLIENT_IP_HEADER` | | Public mode, behind a proxy: the header with the caller's address, such as `fly-client-ip` |
+| `TWILIO_AUTH_TOKEN`, `CLINIC_PHONE_URL`, `CLINIC_PHONE_CALLERS` | | Phone calls: how to check that a request comes from Twilio, this server's public address, and who may call. All three are needed, with public mode and Deepgram ([docs/PHONE.md](docs/PHONE.md)) |
 
 ## Limitations
 
 The full list is in [ENGINEERING_NOTES.md §9](ENGINEERING_NOTES.md). The main ones:
 
 - Simulated identity check (name + DOB), not authentication.
-- Browser voice only, half-duplex, no telephony. A turn is held for about a
+- Browser voice is half-duplex. Phone calls are tested with stand-ins only, not yet measured
+  live ([their limits](docs/PHONE.md#known-limits)). A turn is held for about a
   second in case the caller goes on (3 s in the middle of a phone number or a
   spelling), which adds to the delay. The voice delay was measured on 16 turns by one
   speaker only.
@@ -266,6 +273,7 @@ src/clinic_agent/
   agent/       engine.py (turn loop), llm.py (Claude + test providers),
                guardrails.py (emergency, explicit yes, spelling), prompt.py, state.py
   call_session.py  one call, whatever carries it: turns, read-backs, speech, limits, hang-up
+  phone/       calls through Twilio: call.py (one call), routes.py (webhooks, who may call), audio.py, echo.py
   deepgram.py  speech to text (Flux) and text to speech (Aura-2)
   turns.py     has the caller finished, or is more coming?
   speech.py    reply text -> what is spoken ("Dr." -> "Doctor", spelled names)

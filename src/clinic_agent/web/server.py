@@ -252,6 +252,7 @@ def create_web_app(
     if deepgram is None and settings.deepgram_api_key:
         deepgram = Deepgram(settings.deepgram_api_key)
     sessions: dict[str, WebCall] = {}
+    phone = None
 
     public = settings.public
     # In the public demo: the spending cap, a database for each visitor, and limits on calls.
@@ -271,6 +272,8 @@ def create_web_app(
         if sweeping:
             sweeping.cancel()
             guests.clear()
+            if phone:
+                await phone.close()
 
     app = FastAPI(
         title="Sunrise Family Clinic voice receptionist (demo)", lifespan=lifespan,
@@ -485,6 +488,23 @@ def create_web_app(
         for sid in list(sessions):
             forget(sid)
         return {"ok": True, "reference_date": ref.isoformat()}
+
+    if settings.phone and public and deepgram:
+        from clinic_agent.phone.routes import Switchboard  # only here: the website doesn't need Twilio's package
+
+        def open_clinic(path: Path) -> ClinicClient:
+            transport = httpx.ASGITransport(app=visitors.with_database(backend, path))
+            return ClinicClient(
+                httpx.AsyncClient(transport=transport, base_url="http://clinic.local", timeout=BACKEND_TIMEOUT_S),
+                timeout_s=BACKEND_TIMEOUT_S,
+            )
+
+        def answer(path: Path) -> CallSession:
+            return CallSession(provider_factory(), open_clinic(path), faq, clock,
+                               budget=budget, deepgram=deepgram.for_phone(), screen=False)
+
+        phone = Switchboard(settings.phone, budget, seed_database, answer, settings.db_path.parent / "phone-calls")
+        app.include_router(phone.router)
 
     @app.get("/healthz")
     async def healthz() -> dict:

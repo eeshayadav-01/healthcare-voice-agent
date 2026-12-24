@@ -39,7 +39,7 @@ I defined these requirements:
 - **Truthful outcomes:** no claim of success unless the operation succeeded.
 - **Clinical boundary:** no medical advice.
 
-Real patient data, production authentication and telephony were out of scope. The clinic system behind the agent is a mock that I wrote.
+Real patient data and production authentication were out of scope. Telephone support was added later, for approved callers only. The clinic system behind the agent is a mock that I wrote.
 
 ## 3. System architecture
 
@@ -80,6 +80,16 @@ Three problems required specific handling:
 - **Playback state.** A read-back can be confirmed only after its audio has finished playing. If the caller interrupts it, the pending change is cancelled.
 
 The microphone is muted while the agent speaks. This half-duplex design prevents the agent from transcribing its own speech, but callers must interrupt with a button or the Esc key.
+
+### Telephone calls
+
+Calls through Twilio use the same session code as the browser, so the safety rules are not duplicated. Three problems are specific to the telephone:
+
+- **Confirming playback.** Twilio reports when audio has finished playing, but sends the same report when queued audio is discarded. A report is therefore ignored once the caller has interrupted.
+- **Consent at the boundary.** A yes can overlap the end of a read-back, or be recognized only after it. Sound across that boundary leaves the read-back unconfirmed unless it proves to contain no words, and the listener for the answer receives no earlier audio.
+- **Echo.** A speakerphone can return the agent's own words. Matching words alone would misclassify callers who repeat an appointment detail, so the timing must match as well. An error in either direction cannot confirm a change.
+
+The [phone guide](PHONE.md) covers access control, limits and setup.
 
 ## 6. LLM orchestration and tool calling
 
@@ -214,6 +224,8 @@ Text and voice were measured separately, with different calls and different vers
 
 The failed scenario was `duplicate_yes`. The agent asked whether the caller was a new patient, and the scripted caller had no response defined for that question. It continued with its remaining lines, and the conversation never reached a booking. The agent correctly reported that nothing had been booked. I added the missing response to the harness, and the scenario passed one rerun. The published result remains 18 of 19.
 
+Telephone calls have no live measurements yet. The offline tests use stand-ins for Twilio, Deepgram and Claude. To check the tests themselves, I introduced 41 deliberate faults, one at a time. The first run missed six, which exposed weak assertions. After I strengthened them, every fault was detected. Delay, spelling accuracy and echo can only be measured on real calls, and the [phone guide](PHONE.md) defines that test.
+
 These samples are too small to establish reliability. They were useful for finding defects and measuring latency and cost under the tested conditions. The [Evaluations page](../src/clinic_agent/web/pages/evaluations.html) documents the sources, the comparison between runs and the limitations.
 
 ## 14. Lessons learned
@@ -229,7 +241,10 @@ These samples are too small to establish reliability. They were useful for findi
 Current limitations:
 
 - Identity verification is simulated.
-- Callers cannot interrupt by voice, and there is no telephony integration.
+- In the browser, callers cannot interrupt by voice.
+- Telephone support has not been measured on live calls. Phone audio carries less detail than a browser microphone, which may make spelling less reliable.
+- On the telephone, echo detection relies on estimated timing, constant background speech can prevent confirmation, and words spoken while the agent is thinking are not heard.
+- A caller's number can be forged. It limits who may call the demo and is never used as identity.
 - Voice responses are still slow for a conversation, with a median delay of 3.7 s.
 - Slow spelling remains unreliable: 4 of 12 synthetic clips were cut short in the last measurement.
 - Emergency detection and medical refusals were tested with a small number of phrasings.
@@ -238,8 +253,9 @@ Current limitations:
 
 Planned work, in order of priority:
 
-1. Repeat the voice measurements with more speakers and realistic background noise.
-2. Reduce the voice delay, starting with end-of-turn detection.
-3. For a real clinic deployment: add production authentication, a separate queue for staff requests, and clinical and privacy reviews before any patient use.
+1. Measure live telephone calls: delay, spelling accuracy and echo.
+2. Repeat the voice measurements with more speakers and realistic background noise.
+3. Reduce the voice delay, starting with end-of-turn detection.
+4. For a real clinic deployment: add production authentication, a separate queue for staff requests, and clinical and privacy reviews before any patient use.
 
 The code, tests and results are available [on GitHub](https://github.com/eeshayadav-01/healthcare-voice-agent).

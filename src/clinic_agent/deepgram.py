@@ -23,6 +23,8 @@ FLUX = {
     "eot_threshold": 0.5, "eot_timeout_ms": 1500, **NO_TRAINING,
 }
 AURA = {"model": "aura-2-thalia-en", "encoding": "linear16", "sample_rate": 24000, "container": "none", **NO_TRAINING}
+# What Twilio plays, so phone speech needs no conversion here.
+AURA_PHONE = {**AURA, "encoding": "mulaw", "sample_rate": 8000}
 MAX_TTS_CHARS = 2000  # per request, set by the API
 CONNECT_TIMEOUT_S = 5.0
 READ_TIMEOUT_S = 10.0
@@ -74,9 +76,15 @@ class Deepgram:
         ws_base: str = "wss://api.deepgram.com",
         http_base: str = "https://api.deepgram.com",
         transport: httpx.AsyncBaseTransport | None = None,
+        voice: dict = AURA,
     ) -> None:
+        self._api_key, self._voice = api_key, voice
         self._headers = {"Authorization": f"Token {api_key}"}
         self._ws_base, self._http_base, self._transport = ws_base, http_base, transport
+
+    def for_phone(self) -> Deepgram:
+        """The same service, speaking in the phone network's format."""
+        return Deepgram(self._api_key, self._ws_base, self._http_base, self._transport, AURA_PHONE)
 
     @asynccontextmanager
     async def listen(self) -> AsyncIterator[FluxConnection]:
@@ -97,13 +105,13 @@ class Deepgram:
             await ws.close()
 
     async def speak(self, text: str) -> AsyncIterator[bytes]:
-        """The spoken text as 24 kHz 16-bit mono samples, as they are generated."""
+        """The spoken text as it is generated: 24 kHz 16-bit mono samples, or 8 kHz mu-law for a phone."""
         timeout = httpx.Timeout(READ_TIMEOUT_S, connect=CONNECT_TIMEOUT_S)
         try:
             async with httpx.AsyncClient(transport=self._transport, timeout=timeout, headers=self._headers) as http:
                 for piece in _chunks(text):
                     heard = False
-                    async with http.stream("POST", f"{self._http_base}/v1/speak", params=AURA, json={"text": piece}) as r:
+                    async with http.stream("POST", f"{self._http_base}/v1/speak", params=self._voice, json={"text": piece}) as r:
                         if r.status_code != 200:
                             raise VoiceUnavailable(f"http_{r.status_code}")
                         async for chunk in r.aiter_bytes():
