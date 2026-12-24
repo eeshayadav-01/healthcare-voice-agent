@@ -13,15 +13,16 @@ import time
 import httpx
 import pytest
 
-from clinic_agent import call_session
-from clinic_agent.agent.guardrails import CRISIS_REPLY, MEDICAL_REPLY, is_goodbye
+from clinic_agent import call_session, turns
+from clinic_agent.agent.guardrails import CRISIS_REPLY, MEDICAL_REPLY, is_affirmation, is_goodbye
 from clinic_agent.agent.llm import LLMUnavailable
 from clinic_agent.call_session import (
-    EMERGENCY_GOODBYE, NO_ANSWER, NOT_DONE, OUTCOME_UNKNOWN, SILENT_GOODBYE, SPOKEN_LIMIT, STILL_THERE, CallSession,
+    EMERGENCY_GOODBYE, HEAR_AGAIN, NO_ANSWER, NOT_DONE, OUTCOME_UNKNOWN, READ_AGAIN, SILENT_GOODBYE, SPOKEN_LIMIT,
+    SPOKEN_LIMIT_CRISIS, SPOKEN_QUESTIONS, STILL_THERE, CallSession, without_a_yes,
 )
 from clinic_agent.phone import audio, call as phone_call
 from clinic_agent.phone.call import TROUBLE, PhoneCall
-from clinic_agent.phone.echo import whose
+from clinic_agent.phone.echo import came_back, whose
 from clinic_agent.tools.client import ClinicClient
 from clinic_agent.web import listening, visitors
 from clinic_agent.web.budget import DailyBudget
@@ -33,6 +34,23 @@ from .test_public import Live
 
 pytestmark = pytest.mark.anyio
 EMERGENCY = "I'm having chest pain right now."
+REAL = {name: getattr(phone_call, name) for name in (
+    "SILENCE_S", "GOODBYE_S", "MARK_S", "GUARD_S", "BEFORE_S", "RECOGNIZED_S", "SETTLE_S", "SPEECH_CHARS_PER_S")}
+
+
+@pytest.fixture
+def real_time(monkeypatch):
+    """Call it to go on with the waits of a real call."""
+    def switch():
+        for name, value in REAL.items():
+            monkeypatch.setattr(phone_call, name, value)
+        monkeypatch.setattr(listening, "hold_seconds", turns.hold_seconds)
+    return switch
+
+
+def tone(level):
+    """20 ms of mu-law at about this loudness."""
+    return bytes([min(range(128, 256), key=lambda b: abs(audio._decode(b) - level))]) * 160
 
 
 @pytest.fixture(autouse=True)
@@ -202,7 +220,7 @@ async def test_a_booking_by_phone(dial, conn, service):
     await phone.says("Maria Garcia, March 14 1985", [("verify_patient", MARIA_1)])
     await phone.says("yes", phone.confirm, "Thanks.")
     said = await phone.says("a follow-up please", [("book_appointment", {"slot_id": slot, "visit_type": "follow_up"})])
-    assert "Shall I go ahead?" in said
+    assert "Should I put this through?" in said
     await phone.says("yes", phone.confirm, "You're all set.")
     assert booked_count(conn) == before + 1
 
@@ -648,7 +666,7 @@ async def test_silence_after_a_read_back_repeats_it_and_then_a_yes_counts(dial, 
     phone.twilio.holding = False
     phone.twilio.finish_playing()
     await phone.spoken(5)
-    assert phone.deepgram.spoken[4].startswith(NO_ANSWER) and phone.deepgram.spoken[4].endswith("Shall I go ahead?")
+    assert phone.deepgram.spoken[4].startswith(NO_ANSWER) and phone.deepgram.spoken[4].endswith("Should I put this through?")
     await phone.says("yes", phone.confirm, "Cancelled.")
     assert booked_count(conn) == before - 1
 
@@ -889,6 +907,225 @@ async def test_two_calls_at_once_share_nothing_but_the_budget(dial, budget, conn
     two.twilio.hang_up()
     await two.over()
     assert not one.task.done() and one.op and budget.spent() > 0
+
+
+# ------------------------------------------------------ after the review of PR #10
+
+
+class SlowSave(httpx.AsyncBaseTransport):
+    """Changes to appointments wait for `go_on`."""
+
+    def __init__(self, app):
+        self.inner, self.saving, self.go_on = httpx.ASGITransport(app=app), asyncio.Event(), asyncio.Event()
+
+    async def handle_async_request(self, request):
+        if request.method == "POST" and request.url.path.startswith("/appointments"):
+            self.saving.set()
+            await self.go_on.wait()
+        return await self.inner.handle_async_request(request)
+
+
+async def heard_in_full(phone):
+    phone.twilio.holding = False
+    phone.twilio.finish_playing()
+    await phone.until(lambda: phone.op.presented and phone.ear() and not phone.call._playing, "the delivery")
+
+
+async def test_the_quiet_echo_of_a_read_backs_question_confirms_nothing(dial, conn, real_time):
+    phone, before = dial(), booked_count(conn)
+    await phone.propose_cancel()
+    op, question = phone.op, phone.session.reply.segments[-1]
+    real_time()
+    playback = phone.call._playing
+    playback.bytes = int(len(playback.words) / 14 * audio.RATE)
+    playback.started = time.monotonic() - playback.seconds()
+    phone.twilio.hears(tone(300), 10)  # too quiet to be noticed as sound
+    phone.twilio.finish_playing()
+    await phone.until(lambda: op.presented and phone.ear(), "the delivery")
+    phone.script.append("never asked for")
+    tail = " ".join(question.split()[-2:])
+    phone.ear().hears(start(tail), end(tail))
+    await phone.until(lambda: phone.call._echoes == 1 and phone.ear() and not phone.call._ear.text, "a new listener")
+    assert booked_count(conn) == before and phone.op is op and phone.script == ["never asked for"]
+
+
+@pytest.mark.parametrize("question", SPOKEN_QUESTIONS.values())
+def test_no_part_of_a_spoken_question_is_a_yes(question):
+    words = question.rstrip("?").split()
+    parts = [" ".join(words[i:j]) for i in range(len(words)) for j in range(i + 1, len(words) + 1)]
+    assert not [p for p in parts for kind in (None, "book", "cancel", "reschedule", "register", "verify", "handoff") if is_affirmation(p, kind)]
+
+
+def test_every_read_back_has_a_question_for_the_phone():
+    """If one is reworded in the executor, the phone must not go back to asking it with a yes in it."""
+    import inspect
+    import re
+
+    from clinic_agent.tools import executor
+    asked = re.findall(r"[A-Z][^.?{}\"]*\?(?=\")", "".join(re.findall(r"read_back=\(.*?\n            \)", inspect.getsource(executor), re.S)))
+    assert len(asked) == 5 and all(without_a_yes(q) == SPOKEN_QUESTIONS[q] for q in asked)
+    assert without_a_yes(executor.HANDOFF_OFFER).endswith("Would you like that?")
+
+
+async def test_a_sound_right_after_the_read_back_came_too_early(dial, conn, real_time):
+    """Nobody answers within a fifth of a second. An ordinary voice, not a shout, has to be noticed."""
+    phone = dial()
+    await phone.propose_cancel()
+    real_time()
+    op = phone.op
+    phone.twilio.finish_playing()
+    await asyncio.sleep(0.1)
+    phone.twilio.hears(tone(1000), 2)
+    await asyncio.sleep(0.4)
+    assert not op.presented and not phone.taken_as_heard[1:]
+
+
+async def test_a_stream_that_drops_while_a_change_is_saved_does_not_deny_the_change(dial, conn, app):
+    slow = SlowSave(app)
+    phone, before = dial(slow), booked_count(conn)
+    await phone.propose_cancel()
+    await heard_in_full(phone)
+    phone.script += [phone.confirm, "x"]
+    phone.ear().hears(start("yes"), end("yes"))
+    await slow.saving.wait()
+    phone.twilio.drop()
+    await phone.over()
+    slow.go_on.set()
+    await phone.session.settled()
+    assert booked_count(conn) == before - 1
+    assert OUTCOME_UNKNOWN in phone.call.last_words and NOT_DONE not in phone.call.last_words
+
+
+async def test_a_question_that_echoes_after_it_was_played_is_not_the_callers_turn(dial, script):
+    phone = dial()
+    phone.twilio.holding = True
+    await phone.spoken(1)
+    await phone.until(lambda: phone.ear() and phone.twilio.count("mark"), "an ear")
+    early, question = phone.ear(), phone.session.reply.segments[-1]
+    phone.twilio.finish_playing()
+    await phone.until(lambda: phone.call._playing is None, "the end")
+    early.hears(start(question), end(question))
+    await phone.until(lambda: phone.ear() not in (None, early), "a new listener")
+    assert phone.session.trace.turn == 0 and phone.call._echoes == 1
+    assert await phone.says(f"{question} I'd like to book", "Sure.") == "Sure."  # with more after it, it is
+
+
+async def test_an_unclear_read_back_is_read_again_at_once_and_a_yes_to_that_counts(dial, conn):
+    phone, before = dial(), booked_count(conn)
+    await phone.propose_cancel()
+    phone.twilio.confirms = False
+    await phone.spoken(5)
+    phone.twilio.confirms, phone.twilio.holding = True, False
+    assert phone.deepgram.spoken[4].startswith(f"{READ_AGAIN} To confirm") and phone.op and not phone.taken_as_heard[1:]
+    await phone.until(lambda: phone.twilio.count("mark") >= 5, "the mark")
+    phone.twilio.finish_playing()
+    await phone.says("yes", phone.confirm, "Cancelled.")
+    assert booked_count(conn) == before - 1
+
+
+async def test_after_two_unclear_read_backs_it_is_withdrawn_and_offered(dial, conn):
+    phone, before = dial(), booked_count(conn)
+    await phone.propose_cancel()
+    phone.twilio.confirms = False
+    await phone.spoken(6)
+    assert phone.deepgram.spoken[5] == HEAR_AGAIN and phone.op is None and booked_count(conn) == before
+
+
+async def test_silence_after_a_key_stopped_a_read_back_does_not_ask_about_nothing(dial):
+    phone = dial()
+    await phone.propose_cancel()
+    phone.twilio.key()
+    await phone.until(lambda: phone.op is None, "the withdrawal")
+    phone.twilio.holding = False
+    await phone.spoken(5)
+    assert phone.deepgram.spoken[4] == f"{STILL_THERE} {HEAR_AGAIN}"
+
+
+async def test_nothing_cuts_off_the_emergency_advice(dial):
+    phone = dial()
+    await phone.played(1)
+    phone.twilio.holding = True
+    assert await phone.says(EMERGENCY) == MEDICAL_REPLY
+    await phone.until(lambda: phone.twilio.count("mark") == 2, "the advice")
+    phone.twilio.key()
+    await asyncio.sleep(0.05)
+    assert phone.call._playing and phone.call._ear is None and phone.twilio.count("clear") == 0
+
+
+async def test_a_handoff_says_the_unknown_outcome_first(dial, app):
+    phone = dial(FaultyTransport(httpx.ASGITransport(app=app), "/appointments", "after", times=5))
+    phone.session.engine.executor.retry_delay_s = 0
+    await phone.propose_cancel()
+    await heard_in_full(phone)
+    await phone.says("yes", phone.confirm, "Something went wrong.")
+    said = await phone.says("I want to talk to a person about my bill", [("transfer_to_staff", {
+        "reason": "caller_requested", "caller_intent": "billing", "outstanding_issue": "bill"})])
+    assert said.startswith(OUTCOME_UNKNOWN) and said.endswith("Goodbye.")
+
+
+async def test_988_is_still_said_when_speech_fails_later_and_at_a_limit(dial, deepgram, monkeypatch):
+    one, two = dial(lines=[]), dial(voice=FakeDeepgram(), lines=[])
+    for phone in (one, two):
+        await phone.played(1)
+        await phone.says("I want to kill myself")
+        await phone.played(2)
+    deepgram.refuse = "http_500"
+    monkeypatch.setattr(visitors, "MAX_CALL_S", 0)
+    await one.over()
+    await two.over()
+    assert "988" in one.call.last_words and two.deepgram.spoken[-1] == SPOKEN_LIMIT_CRISIS
+
+
+async def test_speech_over_the_end_that_nobody_could_recognize_is_unclear(dial):
+    phone = dial()
+    await phone.propose_cancel()
+    phone.ear().hears(DROP)
+    await phone.until(lambda: phone.call._ear.result.done(), "the failure")
+    phone.twilio.hears(VOICE, 10)
+    phone.twilio.finish_playing()
+    await phone.spoken(5)
+    assert phone.deepgram.spoken[4].startswith(READ_AGAIN) and not phone.taken_as_heard[1:]
+
+
+async def test_a_read_back_repeated_after_a_yes_that_was_not_used_can_be_confirmed(dial, conn):
+    phone, before = dial(), booked_count(conn)
+    await phone.propose_cancel()
+    await heard_in_full(phone)
+    await phone.says("yes", "One moment.")
+    await phone.spoken(6)
+    assert "To confirm" in phone.deepgram.spoken[5]
+    await phone.says("yes", phone.confirm, "Cancelled.")
+    assert booked_count(conn) == before - 1
+
+
+@pytest.mark.parametrize(("heard", "played"), [
+    ("Tuesday, January twelfth", "Tuesday, January 12"), ("Tuesday January 12th", "Tuesday, January 12"),
+    ("Dr. Priya Patel on Tuesday", "Doctor Priya Patel on Tuesday"), ("at two thirty p.m.", "at 2:30 PM"),
+    ("to confirm I will book a sick visit", "To confirm, I'll book a sick visit"),
+    ("a sick visit with doctor pria patel", "a sick visit with Doctor Priya Patel"),
+])
+def test_echo_is_known_however_it_is_spelled(heard, played):
+    assert whose(heard, SENTENCE, finished(played) + 0.6, 9.0) == "echo"
+
+
+@pytest.mark.parametrize("words", [
+    "a sick visit with doctor priya patel stop", "doctor priya patel on Wednesday January 12", "on Tuesday January 13 at 2:30 PM"])
+def test_a_correction_is_never_echo(words):
+    assert whose(words, SENTENCE, finished("2:30 PM"), 9.0) == "caller" == whose(words, SENTENCE, finished("January 12") + 0.5, 9.0)
+
+
+@pytest.mark.parametrize(("heard", "after", "known", "any_length", "echo"), [
+    ("afternoon", 0.5, False, False, False), ("afternoon", 0.5, False, True, True), ("afternoon", 2.0, False, True, False),
+    ("a morning or an afternoon", 0.5, False, False, True), ("a morning or an afternoon", 3.0, True, False, True),
+    ("a morning or an afternoon yes", 0.5, True, True, False), ("yes", 0.1, False, True, False), ("", 0.1, False, True, False),
+])
+def test_what_counts_as_echo_after_a_reply(heard, after, known, any_length, echo):
+    segments = ["We have both.", "Would you like a morning or an afternoon?"]
+    assert came_back(heard, segments, 4.0 + after, 4.0, known=known, any_length=any_length) is echo
+
+
+def test_a_goodbye_that_echoes_is_not_an_answer():
+    assert came_back("goodbye", ["You're welcome.", "Goodbye."], 2.5, 2.0, known=False, any_length=False)
 
 
 # ------------------------------------------------------------------------- audio

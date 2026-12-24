@@ -75,8 +75,10 @@ class Switchboard:
         self._validator = RequestValidator(settings.auth_token)
         self._calls: dict[str, Expected] = {}  # by Twilio's id for the call
         self._live: set[asyncio.Task] = set()
+        self._finishing: set[asyncio.Task] = set()  # cleaning up after a call, even while the server stops
+        self._talks: dict[str, PhoneCall] = {}  # by call id
         self._counter = visitors.CallCounter()
-        self._told_closed: set[tuple[str, str]] = set()  # (day, number)
+        self._told_closed: dict[tuple[str, str], str] = {}  # (day, number) -> the call that was told
         self._last_words: OrderedDict[str, str | None] = OrderedDict()  # by call id, until Twilio asks
         folder.mkdir(parents=True, exist_ok=True)
         for left_over in folder.glob("call-*.db*"):
@@ -91,6 +93,7 @@ class Switchboard:
         for task in list(self._live):
             task.cancel()
         await asyncio.gather(*self._live, return_exceptions=True)
+        await asyncio.gather(*self._finishing, return_exceptions=True)
 
     # ------------------------------------------------------------- the webhooks
 
@@ -129,25 +132,27 @@ class Switchboard:
         """Why this call can't be taken. If it can, its place and Twilio's price are set aside."""
         if number not in self._settings.callers:
             return "not_approved"
-        if (known := self._calls.get(call_id)) and not known.connected:  # Twilio asked twice
+        again = (known := self._calls.get(call_id)) is not None and not known.connected  # Twilio asked twice
+        if again:
             self._forget(call_id, 0.0)
-        if len(self._calls) >= MAX_PHONE_CALLS or call_id in self._calls or not self._counter.allows(number):
+        if len(self._calls) >= MAX_PHONE_CALLS or call_id in self._calls or not (again or self._counter.allows(number)):
             return "busy"
         price = pricing.phone_usd(MAX_BILLED_S)
         hold = self._budget.hold(price) if self._budget.has_room(price + CALL_ROOM_USD) else None
         if hold is None:
-            return self._say_closed_once(number)
-        self._counter.count(number)
+            return self._say_closed_once(call_id, number)
+        if not again:
+            self._counter.count(number)
         self._calls[call_id] = Expected(secrets.token_urlsafe(24), hold, masked(number), time.monotonic())
         asyncio.get_running_loop().call_later(CONNECT_S, self._expire, call_id, self._calls[call_id])
         return None
 
-    def _say_closed_once(self, number: str) -> str:
+    def _say_closed_once(self, call_id: str, number: str) -> str:
         """Saying it takes a minute of Twilio's time beyond the cap: once a day for each approved number."""
         key = (self._budget.today(), number)
         if key in self._told_closed:
-            return "busy"
-        self._told_closed = {k for k in self._told_closed if k[0] == key[0]} | {key}
+            return "closed" if self._told_closed[key] == call_id else "busy"  # the same call: Twilio asked twice
+        self._told_closed = {k: v for k, v in self._told_closed.items() if k[0] == key[0]} | {key: call_id}
         price = pricing.phone_usd(LAST_WORDS_S)
         self._budget.hold(price, past_cap=True).settle(price)
         return "closed"
@@ -165,8 +170,12 @@ class Switchboard:
         if fields is None:
             return Response(status_code=403)
         answer = VoiceResponse()
-        # A call nobody knows was cut off by a restart, or its stream never opened.
-        if words := self._last_words.pop(fields.get("CallSid", ""), TROUBLE + TRY_AGAIN):
+        call_id = fields.get("CallSid", "")
+        if call := self._talks.get(call_id):  # the stream dropped, and we haven't finished cleaning up
+            words = call.last_words or call.apology()
+        else:  # a call nobody knows was cut off by a restart, or its stream never opened
+            words = self._last_words.pop(call_id, TROUBLE + TRY_AGAIN)
+        if words:
             answer.say(words, voice="woman")
         answer.hangup()
         return Response(str(answer), media_type="application/xml")
@@ -215,32 +224,46 @@ class Switchboard:
     async def _run(self, call_id: str, ws: WebSocket, events: AsyncIterator[dict], stream_id: str) -> None:
         expected = self._calls[call_id]
         path = self._folder / f"call-{secrets.token_hex(8)}.db"
-        self._remember(call_id, TROUBLE + TRY_AGAIN)  # unless it ends well
         session = call = None
+        words: str | None = TROUBLE + TRY_AGAIN  # unless it ends well
         try:
             self._seed(path)
             session = self._answer(path)
             emit(session.id, "phone_answered", caller=expected.caller)
-            call = PhoneCall(session, events, ws.send_text, stream_id)
+            call = self._talks[call_id] = PhoneCall(session, events, ws.send_text, stream_id)
             async with asyncio.timeout(visitors.MAX_CALL_S + WRAP_UP_S):
                 await call.run()
-            self._remember(call_id, call.last_words)
-        except TimeoutError:
+            words = call.last_words
+        except BaseException as exc:
+            if call:
+                words = call.apology()
+            if not isinstance(exc, TimeoutError):
+                raise
             emit(session.id if session else "phone", "phone_failed", error_type="too_long")
         finally:
-            await _close(ws)
-            if session:
-                await session.settled()  # a change being saved is finished before its data goes
-            for file in path.parent.glob(f"{path.name}*"):
-                file.unlink(missing_ok=True)
-            seconds = time.monotonic() - expected.answered
-            spoken = LAST_WORDS_S if self._last_words.get(call_id) else 0.0
-            self._forget(call_id, pricing.phone_usd(seconds + spoken))
-            if session:
-                summary = session.summary()
-                emit(session.id, "phone_ended", reason=call.ended if call else "failure", seconds=round(seconds),
-                     turns=summary["turns"]["total"],
-                     estimated_usd=round(summary["cost"]["estimated_usd"] + pricing.phone_usd(seconds + spoken), 4))
+            self._talks.pop(call_id, None)
+            self._remember(call_id, words)
+            # A task of its own, so that a server that stops can't cut it short (see close).
+            finishing = asyncio.create_task(self._finish(call_id, ws, path, session, call, words))
+            self._finishing.add(finishing)
+            finishing.add_done_callback(self._finishing.discard)
+            await asyncio.shield(finishing)
+
+    async def _finish(
+        self, call_id: str, ws: WebSocket, path: Path, session: CallSession | None, call: PhoneCall | None, words: str | None,
+    ) -> None:
+        await _close(ws)
+        if session:
+            await session.settled()  # a change being saved is finished before its data goes
+        for file in path.parent.glob(f"{path.name}*"):
+            file.unlink(missing_ok=True)
+        seconds = time.monotonic() - self._calls[call_id].answered
+        price = pricing.phone_usd(seconds + (LAST_WORDS_S if words else 0.0))
+        self._forget(call_id, price)
+        if session:
+            summary = session.summary()
+            emit(session.id, "phone_ended", reason=call.ended if call else "failure", seconds=round(seconds),
+                 turns=summary["turns"]["total"], estimated_usd=round(summary["cost"]["estimated_usd"] + price, 4))
 
     def _remember(self, call_id: str, words: str | None) -> None:
         self._last_words[call_id] = words

@@ -16,6 +16,7 @@ import websockets
 from twilio.request_validator import RequestValidator
 
 from clinic_agent import config, pricing
+from clinic_agent.agent.llm import LLMUnavailable
 from clinic_agent.call_session import SPOKEN_LIMIT
 from clinic_agent.config import PhoneSettings, Settings, load_settings
 from clinic_agent.phone import call as phone_call
@@ -417,6 +418,70 @@ async def test_a_server_that_stops_ends_its_calls(world):
     async with world.on_the_line() as twilio:
         await world.until(lambda: twilio.count("mark") == 1, "the greeting")
         # The fixture stops the server next; it must not hang.
+
+
+async def test_a_server_that_stops_waits_for_a_call_that_is_being_cleaned_up(world, monkeypatch):
+    boards, asked, answer = [], asyncio.Event(), asyncio.Event()
+    run = routes.Switchboard._run
+
+    async def watched(self, *args):
+        boards.append(self)
+        await run(self, *args)
+
+    async def slow(self, *_):
+        asked.set()
+        await answer.wait()
+        raise LLMUnavailable("refusal")
+
+    monkeypatch.setattr(routes.Switchboard, "_run", watched)
+    monkeypatch.setattr(Live, "complete", slow)
+    async with world.on_the_line() as twilio:
+        await world.until(lambda: twilio.count("mark") == 1 and world.deepgram.connections, "the greeting")
+        world.deepgram.connections[-1].hears(end("hello"))
+        await asked.wait()
+        twilio.hang_up()
+        await twilio.gone.wait()
+        closing = asyncio.create_task(boards[0].close())
+        await asyncio.sleep(0.05)
+        assert not closing.done() and world.data()
+        answer.set()
+        async with asyncio.timeout(3):
+            await closing
+        assert not world.data() and world.set_aside() < 1e-9
+
+
+async def test_after_a_drop_twilio_can_ask_before_the_call_is_cleaned_up(world, monkeypatch):
+    listen = FakeDeepgram.listen
+
+    @asynccontextmanager
+    async def slow_to_close(self):
+        async with listen(self) as flux:
+            try:
+                yield flux
+            finally:
+                await asyncio.sleep(0.4)
+
+    async with world.on_the_line() as twilio:
+        await world.until(lambda: twilio.count("mark") == 1 and world.deepgram.connections, "the greeting")
+        monkeypatch.setattr(FakeDeepgram, "listen", slow_to_close)
+        world.deepgram.connections[-1].hears(end("I want to kill myself"))
+        await world.until(lambda: len(world.deepgram.spoken) == 2 and len(world.deepgram.connections) > 1, "the advice")
+        twilio.drop()
+        assert "988" in (await world.after()).find("Say").text
+        await world.idle()
+
+
+async def test_a_repeated_webhook_counts_as_one_call(world, monkeypatch):
+    monkeypatch.setattr(visitors, "CALLS_PER_HOUR", 1)
+    assert await world.code() != await world.code()  # the second answer is a yes as well
+    assert (await world.dial("CA2")).find("Reject") is not None
+
+
+async def test_a_repeated_webhook_at_the_cap_gets_the_same_message_and_costs_nothing_more(world):
+    world.budget.hold(1.7).settle(1.7)
+    first, spent = await world.dial(), world.budget.spent()
+    assert [e.tag for e in first] == [e.tag for e in await world.dial()] == ["Say", "Hangup"]
+    assert world.budget.spent() == spent
 
 
 # -------------------------------------------------------------- the shared cap

@@ -12,7 +12,7 @@ A call goes round in a circle: play the reply, hear the caller, take the turn.
   * Only after a read-back's mark, and a moment to see whether the caller was already
     speaking (`_spoken_over`), is it reported as delivered. The Ear that hears the
     answer opens after that and gets no earlier audio.
-  * Whatever is unclear counts as an interruption: the read-back has to be repeated.
+  * Whatever is unclear counts as not heard: the read-back has to be repeated.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from clinic_agent.call_session import NOT_DONE, OUTCOME_UNKNOWN, CallRefused, Ca
 from clinic_agent.deepgram import VoiceUnavailable
 from clinic_agent.observability import emit
 from clinic_agent.phone import audio
-from clinic_agent.phone.echo import whose
+from clinic_agent.phone.echo import came_back, whose
 
 SILENCE_S = 15.0  # then the agent asks again, and after as long again it says goodbye
 GOODBYE_S = 5.0  # for the caller to add something after the agent's goodbye
@@ -65,6 +65,7 @@ class Playback:
         self.marked = asyncio.Event()
         self.cut = asyncio.Event()
         self.settled = False  # whether it was heard has been decided
+        self.unclear = False  # nobody can say whether it was heard: read it again
 
     def seconds(self) -> float:
         known = self.bytes / audio.RATE
@@ -78,6 +79,7 @@ class Ear:
         self.during, self._on_words = during, on_words
         self.text = ""  # heard so far
         self.echo = False
+        self.tail = False  # so far only the end of the reply, coming back after it was played
         self.result: asyncio.Future[dict] = asyncio.get_running_loop().create_future()
         self._audio: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._upsampler, self._waiting = audio.Upsampler(), b""
@@ -106,7 +108,7 @@ class Ear:
             self.text = message["text"]
             await self._on_words(self, self.text)
         if message["type"] != "partial":
-            self.finish(message)
+            self.finish({"type": "echo"} if message["type"] == "turn" and self.tail else message)
 
 
 class PhoneCall:
@@ -122,6 +124,8 @@ class PhoneCall:
         self._sending = asyncio.Lock()
         self._stopped = False  # by Twilio, because the call is over
         self._playing: Playback | None = None
+        self._played: Playback | None = None  # the latest reply, whose echo may still be on its way
+        self._unclear = 0  # read-backs in a row that nobody can say were heard
         self._ear: Ear | None = None
         self._ears: set[asyncio.Task] = set()
         self._sound_at = float("-inf")
@@ -141,7 +145,7 @@ class PhoneCall:
             elif error := reading.exception():
                 self._wrap_up(error)
             elif not self._stopped:  # the stream dropped, and the caller may still be on the line
-                self.ended, self.last_words = "dropped", self._apology()
+                self.ended, self.last_words = "dropped", self.apology()
         finally:
             self.session.hang_up()  # first, so that nothing new is paid for
             running = {reading, talking, *self._ears}
@@ -155,23 +159,24 @@ class PhoneCall:
             self.ended = "failure"
             reason = str(error) if isinstance(error, VoiceUnavailable) else type(error).__name__
             emit(self.session.id, "phone_failed", error_type=reason)
-            self.last_words = self._apology()
+            self.last_words = self.apology()
         self.session.end()
 
-    def _apology(self) -> str:
+    def apology(self) -> str:
         """Fixed sentences only: Twilio keeps a copy of what its voice is asked to say."""
         session = self.session
-        if session.reply.urgent:
+        if session.reply.urgent == "limit":
             return session.reply.text
         state = session.engine.state
-        words = TROUBLE
-        if session.outcome_unknown:
+        urgent = state.emergency_category
+        words = f"{guardrails.emergency_reply(urgent)} " if urgent else TROUBLE
+        if session.outcome_unknown or session.saving:
             words += f"{OUTCOME_UNKNOWN} "
         elif state.pending:
             words += f"{NOT_DONE} "
         if state.completed or state.registrations:
             words += SAVED
-        return words + TRY_AGAIN
+        return words.strip() if urgent else words + TRY_AGAIN
 
     # ----------------------------------------------------------- Twilio's side
 
@@ -218,6 +223,9 @@ class PhoneCall:
             cut = await self._play(reply, last)
             if last:
                 return
+            if self._played.unclear:
+                reply = self.session.read_again()
+                continue
             goodbye = not cut and self.session.said_goodbye()
             heard = await self._hear(GOODBYE_S if goodbye else SILENCE_S)
             if heard is None and goodbye:
@@ -233,6 +241,7 @@ class PhoneCall:
 
     async def _answer(self, heard: dict) -> tuple[Reply, bool]:
         self._close_ear()
+        self._unclear = 0
         asked = self._loop.time()
         self._heard = {"endpointing_ms": heard.get("endpointing_ms")}
         try:
@@ -258,13 +267,15 @@ class PhoneCall:
             if refused.reason == "ended":
                 raise _Over from None
             raise VoiceUnavailable(refused.reason) from None
-        playback = self._playing = Playback(reply, self._loop.time(), interruptible=not last)
+        # The 911 or 988 advice is played to the end: a word or an echo must not cut off the number.
+        playback = Playback(reply, self._loop.time(), interruptible=not last and reply.urgent != "emergency")
+        self._playing = self._played = playback
         self._report_delay(reply, round((playback.started - asked) * 1000))
         pumping = asyncio.create_task(self._pump(playback, speech))
         cut = asyncio.create_task(playback.cut.wait())
         marked = asyncio.create_task(playback.marked.wait())
         try:
-            if not last and self._echoes < ECHOES:
+            if playback.interruptible and self._echoes < ECHOES:
                 self._open_ear(playback)
             await asyncio.wait({pumping, cut}, return_when=asyncio.FIRST_COMPLETED)
             if not playback.cut.is_set():
@@ -285,7 +296,7 @@ class PhoneCall:
         operation = playback.reply.operation_id
         if not playback.cut.is_set() and playback.interruptible:
             if not playback.marked.is_set() or (operation and await self._spoken_over(playback)):
-                await self._interrupt(playback)
+                await self._not_heard(playback)
         if playback.cut.is_set():
             return
         # No waiting from here on, so nothing can come between the report and the end of the early Ear.
@@ -294,6 +305,20 @@ class PhoneCall:
             self.session.delivered(operation)
         if operation or (self._ear and self._ear.echo):
             self._close_ear()
+
+    async def _not_heard(self, playback: Playback) -> None:
+        """If the caller said something, that is their next turn. Otherwise a read-back is read again at once, and
+        the second time in a row it is withdrawn."""
+        said = self._ear and self._ear.text and not self._ear.echo
+        if playback.reply.operation_id and not playback.cut.is_set() and not said:
+            playback.unclear = True
+            self._unclear += 1
+            self._close_ear()
+            if self._unclear == 1:  # still open, but not heard, so no yes can fit it before the next one was played
+                playback.cut.set()
+                async with self._sending:
+                    await self._send("clear")
+        await self._interrupt(playback)
 
     async def _spoken_over(self, playback: Playback) -> bool:
         """Was the caller already speaking as the read-back ended? Unclear counts as yes."""
@@ -305,7 +330,10 @@ class PhoneCall:
             quiet_for = now - self._sound_at
             if now - ended >= GUARD_S and (not around_the_end or quiet_for >= (RECOGNIZED_S if listening else BEFORE_S)):
                 # Words that were neither clearly echo nor clearly the caller's are still words.
-                return bool(listening and ear.text)
+                if listening and ear.text:
+                    return True
+                # A sound that nobody could recognize, because recognition had failed.
+                return bool(around_the_end and listening and ear.result.done() and ear.result.result()["type"] == "error")
             if now - ended >= SETTLE_S:  # still going on, so an answer could be cut in two here
                 return True
             await asyncio.sleep(0.02)
@@ -342,7 +370,7 @@ class PhoneCall:
         claim = self.session.claim_listening()
         if claim is None:
             raise _Over
-        ear = self._ear = Ear(during, self._words)
+        ear = self._ear = Ear(during or self._played, self._words)
         task = asyncio.create_task(self._listen(ear, claim))
         self._ears.add(task)
         task.add_done_callback(self._ears.discard)
@@ -364,7 +392,14 @@ class PhoneCall:
 
     async def _words(self, ear: Ear, text: str) -> None:
         playback = ear.during
-        if playback is None or playback.settled or playback.cut.is_set() or ear.echo:
+        if playback is None or playback.cut.is_set() or ear.echo:
+            return
+        if playback.settled:
+            speech = playback.reply.segments
+            sure = bool(playback.reply.operation_id or self._echoes)
+            known, played = ear.tail, self._loop.time() - playback.started
+            ear.tail = came_back(text, speech, played, playback.seconds(), known=known, any_length=sure)
+            self._echoes += ear.tail and not known
             return
         verdict = whose(text, playback.words, self._loop.time() - playback.started, playback.seconds())
         if verdict == "caller":
@@ -383,11 +418,11 @@ class PhoneCall:
                 now = self._loop.time()
                 waited = now - quiet_since
                 starting = now - self._sound_at < RECOGNIZED_S and waited < patience + SETTLE_S  # a word, perhaps
-                if not ear.text and waited >= patience and not starting:
+                if (not ear.text or ear.tail) and waited >= patience and not starting:
                     return None
                 if not time_up and self.session.seconds_left() <= 0:
                     time_up = True
-                    if guardrails.detect_emergency(ear.text):
+                    if not ear.tail and guardrails.detect_emergency(ear.text):
                         return {"type": "turn", "text": ear.text}
                     break  # listening again is refused, which announces the limit
                 await asyncio.wait({ear.result}, timeout=0.05)

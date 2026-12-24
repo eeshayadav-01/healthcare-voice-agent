@@ -1,6 +1,8 @@
 # Fly.io settings for the public demo. Keys are never here: they are set with `fly secrets`.
 app = "sunrise-voice-agent"
 primary_region = "sjc"
+# A turn may take 30 seconds, and a change being saved in it is finished before the server stops.
+kill_timeout = "40s"
 
 [build]
 

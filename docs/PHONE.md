@@ -14,8 +14,9 @@ caller -> Twilio number -> POST /phone/incoming (signed) -> two-way audio stream
 | Who may call | Only the numbers in `CLINIC_PHONE_CALLERS`. Others are rejected before the call is answered, which Twilio does not bill. A caller's number is never identity: the agent isn't told it, and asks for a name and date of birth |
 | Requests | Every webhook and the audio connection must carry Twilio's signature, checked with Twilio's own package. The audio connection also needs a code that works once, for that call only, within 30 seconds |
 | Data | Each call gets a fresh copy of the demo data, deleted afterwards. A booking is therefore gone on the next call |
-| Read-backs | Count as heard only when Twilio confirms that playback finished, and only if the caller wasn't speaking across the end. Anything unclear means the read-back has to be repeated |
-| Interrupting | By speaking, or by pressing any key |
+| Read-backs | Count as heard only when Twilio confirms that playback finished, and only if the caller wasn't speaking across the end. If that is unclear, the agent reads it again at once. After two unclear attempts it withdraws the request and offers to read the details again |
+| Echo | The confirmation questions are worded differently from the website's ("Should I put this through?"), so that an echo of the question can't count as a yes |
+| Interrupting | By speaking, or by pressing any key. The 911 and 988 messages can't be interrupted |
 | Ending | After the agent's goodbye and 5 quiet seconds, after 15 plus 15 seconds of silence, after a staff request, or at a limit |
 | Limits | 2 phone calls at once, 10 minutes and 60 turns per call, 15 calls an hour and 30 a day per number |
 | Cost | Twilio's price for the longest possible call (about $0.17) is set aside from the daily cap before the call is answered, then corrected to the minutes used |
@@ -74,10 +75,10 @@ The bars are starting points, not results. The five calls should cost less than 
 ## Known limits
 
 - Phone audio carries less detail than a browser microphone, and slow spelling was already a weak area.
-- Echo is recognized by matching words and timing. After two echoes in a call, only a key press interrupts, and the caller isn't told so.
+- Echo is recognized by matching words and timing, which is a guess. Echo that is missed can add an odd turn, but can't confirm a change. A caller who repeats the agent's last words at once may have to say them again. After two echoes in a call, only a key press interrupts, and the caller isn't told so.
 - Constant background speech, such as a television next to the phone, can prevent a read-back from being confirmed. Nothing is changed in that case.
 - Words spoken while the agent is thinking, or during its last words before hanging up, aren't heard.
 - A short "mm-hm" interrupts the agent.
 - Caller numbers can be forged. The list keeps strangers from using the budget by accident, and the daily cap limits the cost if someone tries.
 - Near the cap, the amount set aside for phone calls can make website calls stop a little earlier.
-- A deploy ends the calls in progress. There is no transfer to a person.
+- A deploy ends the calls in progress. A change that is being saved is finished first, for up to 40 seconds (`kill_timeout` in `fly.toml`). There is no transfer to a person.

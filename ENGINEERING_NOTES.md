@@ -1253,6 +1253,22 @@ the review found rules that only the page's JavaScript kept, or that a phone tra
   that the read-back was never accepted as heard, and all 41 are noticed.
 - **Not tested:** real audio, echo, delay, spelling by phone, and Twilio's actual signature on the stream.
 
+**After the review of PR #10 (2026-12-23, tested offline only).** The review reproduced these problems with stand-ins:
+- **Echo could confirm a change.** A quiet echo of "Shall I go ahead?", arriving just after the read-back counted as
+  heard, was a yes. On the phone the read-backs now end in questions that contain no yes (`SPOKEN_QUESTIONS`), so
+  consent no longer depends on recognizing echo. A test fails if a read-back gets a question without such a form.
+- **Echo after the end of a reply** is now recognized too, and no longer becomes a caller's turn. Numbers, dates and
+  titles are compared in one spelling, and one word in five may differ, but never a number, a day or a month.
+- **A stream that drops while a change is saved** said that nothing had been done. It now says the outcome is unknown.
+  Twilio can ask for the last words before the call is cleaned up, and still gets the right ones.
+- **Emergency advice** can't be interrupted, and 988 is kept if speech fails later or a limit ends the call.
+- **An unclear read-back** is read again at once, and withdrawn after the second time. Before, the agent asked "Shall I go
+  ahead?" 15 s later with nothing left to confirm. A read-back repeated after a yes that wasn't used counts again.
+- **A handoff** states an unknown outcome before it ends the call.
+- **A server that stops** waits for calls that are being cleaned up. `kill_timeout` is 40 s, because a turn may take 30.
+- **Smaller:** sound that nobody could recognize makes a read-back unclear, and a repeated webhook counts as one call.
+- **Tests:** the shortened waits had left the real values of two thresholds untested. Two tests now use the real ones.
+
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`. Outside public
   mode a burst of new sessions can still evict live ones (cap of 50, oldest first).

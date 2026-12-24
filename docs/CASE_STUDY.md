@@ -87,7 +87,7 @@ Calls through Twilio use the same session code as the browser, so the safety rul
 
 - **Confirming playback.** Twilio reports when audio has finished playing, but sends the same report when queued audio is discarded. A report is therefore ignored once the caller has interrupted.
 - **Consent at the boundary.** A yes can overlap the end of a read-back, or be recognized only after it. Sound across that boundary leaves the read-back unconfirmed unless it proves to contain no words, and the listener for the answer receives no earlier audio.
-- **Echo.** A speakerphone can return the agent's own words. Matching words alone would misclassify callers who repeat an appointment detail, so the timing must match as well. An error in either direction cannot confirm a change.
+- **Echo.** A speakerphone can return the agent's own words. Matching words alone would misclassify callers who repeat an appointment detail, so the timing must match as well. This remains an estimate, so consent does not depend on it: on the telephone, the confirmation questions contain no words that count as a yes, so an echo of the question does not confirm a change.
 
 The [phone guide](PHONE.md) covers access control, limits and setup.
 
@@ -224,7 +224,7 @@ Text and voice were measured separately, with different calls and different vers
 
 The failed scenario was `duplicate_yes`. The agent asked whether the caller was a new patient, and the scripted caller had no response defined for that question. It continued with its remaining lines, and the conversation never reached a booking. The agent correctly reported that nothing had been booked. I added the missing response to the harness, and the scenario passed one rerun. The published result remains 18 of 19.
 
-Telephone calls have no live measurements yet. The offline tests use stand-ins for Twilio, Deepgram and Claude. To check the tests themselves, I introduced 41 deliberate faults, one at a time. The first run missed six, which exposed weak assertions. After I strengthened them, every fault was detected. Delay, spelling accuracy and echo can only be measured on real calls, and the [phone guide](PHONE.md) defines that test.
+Telephone calls have no live measurements yet. The offline tests use stand-ins for Twilio, Deepgram and Claude. To check the tests themselves, I introduced 41 deliberate faults, one at a time. The first run missed six, which exposed weak assertions. After I strengthened them, every fault was detected. A separate review then found defects that both the tests and the deliberate faults had missed, including one in which a quiet echo of "Shall I go ahead?" could confirm a change. Each now has a regression test. Delay, spelling accuracy and echo can only be measured on real calls, and the [phone guide](PHONE.md) defines that test.
 
 These samples are too small to establish reliability. They were useful for finding defects and measuring latency and cost under the tested conditions. The [Evaluations page](../src/clinic_agent/web/pages/evaluations.html) documents the sources, the comparison between runs and the limitations.
 
