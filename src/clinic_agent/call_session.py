@@ -24,6 +24,7 @@ counts only once it was spoken, and a limit is announced as a spoken reply.
 from __future__ import annotations
 
 import asyncio
+import math
 import sys
 import time
 import uuid
@@ -36,6 +37,7 @@ from clinic_agent.agent import guardrails
 from clinic_agent.agent.engine import TurnResult
 from clinic_agent.agent.factory import build_engine
 from clinic_agent.agent.llm import LLMProvider
+from clinic_agent.agent.state import PendingOperation
 from clinic_agent.clock import Clock, clinic_today
 from clinic_agent.deepgram import Deepgram, VoiceUnavailable
 from clinic_agent.observability import emit, notify, watch
@@ -57,12 +59,51 @@ SPOKEN_LIMIT = (
 )
 
 
+SPOKEN_LIMIT_CRISIS = (
+    "I'm sorry, this call has reached its limit, so I have to end it here. "
+    "Please call or text 988, or call 911 if you are in immediate danger. Goodbye."
+)
+
+# A phone can send the agent's own question back as an echo, and "go ahead" would then be a yes. So without a
+# screen the questions of the read-backs are asked in words that contain no yes.
+SPOKEN_QUESTIONS = {
+    "Shall I go ahead?": "Should I put this through?",
+    "Is that right?": "Are these details accurate?",
+    "Would you like me to do that?": "Would you like that?",
+}
+
+# Said by a transport without a screen when the caller has gone quiet (see check_in and say_goodbye).
+STILL_THERE = "Are you still there?"
+NO_ANSWER = "Sorry, I didn't hear an answer."
+READ_AGAIN = "Sorry, let me read that again."
+HEAR_AGAIN = "I haven't gone ahead with that. Would you like to hear the details again?"
+SILENT_GOODBYE = "I haven't heard anything for a while, so I'll end the call here. Thank you for calling. Goodbye."
+NOT_DONE = "I didn't get a clear answer, so I haven't gone ahead with your last request."
+OUTCOME_UNKNOWN = (
+    "I couldn't confirm whether your last change went through. "
+    "Please call the clinic during business hours to check."
+)
+EMERGENCY_GOODBYE = {
+    "medical": "If this is an emergency, please call 911 right now. I'll end the call here so that you can. Goodbye.",
+    "crisis": "Please call or text 988, or call 911 if you are in immediate danger. "
+              "I'll end the call here so that you can. Goodbye.",
+}
+
+
 class CallRefused(Exception):
     """The call can't do this. `reason` is for the transport, the message for the caller."""
 
     def __init__(self, reason: Refusal, message: str) -> None:
         super().__init__(message)
         self.reason = reason
+
+
+def without_a_yes(read_back: str) -> str:
+    """The read-back with a question whose echo can't be taken for a yes (see SPOKEN_QUESTIONS)."""
+    for question, spoken in SPOKEN_QUESTIONS.items():
+        if read_back.endswith(question):
+            return read_back.removesuffix(question) + spoken
+    return read_back
 
 
 def _label(group: BaseExceptionGroup) -> str:
@@ -79,6 +120,7 @@ class Reply:
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     speech: Literal["not_requested", "partial", "sent"] = "not_requested"
     urgent: Literal["emergency", "limit"] | None = None  # fixed words that are spoken even at the cap
+    operation_id: str | None = None  # the proposal this reply reads back
 
     @property
     def segments(self) -> list[str]:
@@ -110,6 +152,7 @@ class CallSession:
         self._deepgram, self._budget, self._screen = deepgram, budget, screen
         self._past_cap: set[str] = set()  # urgent replies already spoken over the cap: one of each
         self._turn: asyncio.Task | None = None  # the event loop keeps only a weak reference
+        self._answered: PendingOperation | None = None  # the read-back that the latest turn answered
         self._dropped = False
         self._hearing: set[Listener] = set()  # open now, so their audio isn't in the trace yet
         self._listening: Claim | None = None  # whoever may listen now; a new listener replaces it
@@ -144,7 +187,26 @@ class CallSession:
     def _announce_limit(self) -> None:
         """Without a screen the caller must hear that the call is over."""
         if not self._screen:
-            self.reply = Reply(SPOKEN_LIMIT, urgent="limit")
+            words = SPOKEN_LIMIT_CRISIS if self.engine.state.emergency_category == "crisis" else SPOKEN_LIMIT
+            if self.outcome_unknown:
+                words = f"{OUTCOME_UNKNOWN} {words}"
+            self.reply = Reply(words, urgent="limit")
+
+    def seconds_left(self) -> float:
+        """Until the limit on a call's length."""
+        return math.inf if self._budget is None else visitors.MAX_CALL_S - (time.monotonic() - self.started)
+
+    @property
+    def outcome_unknown(self) -> bool:
+        """A change may or may not have been made."""
+        return self.trace.outcome_unknown
+
+    @property
+    def saving(self) -> bool:
+        """The running turn has the caller's yes to a change, and it isn't known yet whether it was made."""
+        op, state = self._answered, self.engine.state
+        return (self.lock.locked() and op is not None and op.kind != "verify" and op.authorized_turn == state.turn
+                and op.id not in state.completed and op.id not in state.invalidated)
 
     # ------------------------------------------------------------------ turns
 
@@ -168,12 +230,19 @@ class CallSession:
     async def _take_turn(self, text: str, source: str) -> tuple[TurnResult, Reply]:
         over = self.trace.ended_ms is not None
         self.trace.record("turn_started", {"source": source})
+        self._answered = self.engine.state.pending
         try:
             result = await self.engine.handle(text)
         except Exception as exc:
             self.trace.record("turn_failed", {"error_type": type(exc).__name__})
             raise
-        reply = self.reply = Reply(result.reply, urgent="emergency" if result.emergency else None)
+        words = result.reply
+        if not self._screen and result.awaiting_confirmation:
+            words = without_a_yes(words)
+        elif not self._screen and result.ended and self.outcome_unknown and words:  # the last chance to say it
+            words = f"{words} {OUTCOME_UNKNOWN}" if result.emergency else f"{OUTCOME_UNKNOWN} {words}"
+        reply = self.reply = Reply(
+            words, urgent="emergency" if result.emergency else None, operation_id=result.awaiting_confirmation)
         if over and not result.emergency:  # after a hang-up, speak() refuses anyway
             reply.speech = "sent"  # text only: speech after the call's last words would be new spending
         self.trace.replied(reply.id)
@@ -328,6 +397,67 @@ class CallSession:
         return None
 
     # ----------------------------------------------------------------- ending
+
+    def said_goodbye(self) -> bool:
+        """The latest reply was a goodbye and nothing is left open, so the call may end if the caller adds nothing."""
+        state = self.engine.state
+        open_work = self.lock.locked() or state.pending or state.in_flight or self.outcome_unknown
+        return not open_work and guardrails.is_goodbye(self.reply.text)
+
+    def check_in(self) -> Reply:
+        """The caller has gone quiet: ask again. A read-back is repeated in full, and has to be heard in full again."""
+        self._check_quiet()
+        if self.engine.state.pending:
+            self._read_back_again(NO_ANSWER)
+        elif self.reply.operation_id:  # cut off, so its question alone would ask about nothing
+            self.reply = Reply(f"{STILL_THERE} {HEAR_AGAIN}")
+        else:  # with the question itself, so that a yes answers it and not "are you still there"
+            question = self.reply.segments[-1]
+            asks = question.endswith("?") and question != STILL_THERE
+            self.reply = Reply(f"{STILL_THERE} {question}" if asks else STILL_THERE)
+        return self.reply
+
+    def read_again(self) -> Reply:
+        """It isn't clear whether the caller heard the read-back: repeat it, or offer to if it was withdrawn."""
+        self._check_quiet()
+        if self.engine.state.pending:
+            self._read_back_again(READ_AGAIN)
+        else:
+            self.reply = Reply(HEAR_AGAIN)
+        return self.reply
+
+    def _read_back_again(self, opening: str) -> None:
+        op = self.engine.state.pending
+        self.engine.state.renew_pending()
+        self.reply = Reply(f"{opening} {without_a_yes(op.read_back)}", operation_id=op.id)
+
+    def say_goodbye(self) -> Reply:
+        """The caller is still quiet. Withdraws an unanswered read-back; the transport ends the call after these words."""
+        self._check_quiet()
+        state = self.engine.state
+        words = [EMERGENCY_GOODBYE.get(state.emergency_category or "", SILENT_GOODBYE)]
+        if self.outcome_unknown:
+            words.insert(0, OUTCOME_UNKNOWN)
+        if state.pending:
+            self.interrupted(state.pending.id)
+            words.insert(0, NOT_DONE)
+        self.reply = Reply(" ".join(words))
+        return self.reply
+
+    def _check_quiet(self) -> None:
+        self._check_open()
+        if self.lock.locked():
+            raise RuntimeError("a turn is running")
+
+    def end(self) -> None:
+        """The agent ends the call: it has said its last words."""
+        self.trace.end("agent")
+        self.hang_up()
+
+    async def settled(self) -> None:
+        """Returns once no turn is running, so that the call's data can go."""
+        async with self.lock:
+            pass
 
     def hang_up(self) -> None:
         """The caller is gone. Safe to repeat, and after the agent has ended the call."""

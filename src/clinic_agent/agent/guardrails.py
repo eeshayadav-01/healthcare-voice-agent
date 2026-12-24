@@ -167,6 +167,24 @@ def claims_handoff(text: str) -> bool:
     return any(_CLAIM.search(s) and not _NOT_A_CLAIM.search(s) for s in re.split(r"(?<=[.!?])\s+|;\s*|,?\s+but\s+", t))
 
 
+# ---------------------------------------------------------------- goodbyes
+
+_GOODBYE = re.compile(
+    r"\b(?:good ?bye|bye|take care(?! of)|have (?:a|an) (?:\w+ )?(?:good|great|nice|lovely|wonderful) "
+    r"(?:day|afternoon|evening|night|weekend|holiday|one|rest of))\b"
+)
+
+
+def is_goodbye(reply: str) -> bool:
+    """True when the agent's reply ends by saying goodbye and asks nothing.
+
+    A miss costs some silence before the call ends. A false match still leaves
+    the caller a moment to go on (phone/call.py).
+    """
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+", reply.lower().strip()) if s]
+    return bool(sentences) and "?" not in reply and bool(_GOODBYE.search(sentences[-1]))
+
+
 # Deliberately narrow: missing a topic costs the caller one short question,
 # while seeing one that isn't there ends the call without context for staff.
 _TOPIC = re.compile(

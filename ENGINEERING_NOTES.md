@@ -918,8 +918,8 @@ integrity.
   sent there. Since checkpoint 8, requests opt out of Deepgram's Model
   Improvement Program (`mip_opt_out`). Fine for synthetic data. Background
   speech (a TV) can still be taken for the caller.
-- **Not a phone system.** Browser voice only, tested in Chrome, no
-  telephony, no VAD barge-in.
+- **Phone calls are not measured yet.** The website is half-duplex and tested in Chrome. Calls
+  through Twilio (T2) allow interrupting by speaking, but have run only against stand-ins.
   The voice delay was measured on 16 turns by one speaker (§7); the other
   latency numbers in §7 are text-in to text-out inside the engine.
 - **Live evaluation is small.** 19 scripted text scenarios, a handful of runs,
@@ -1215,6 +1215,59 @@ the review found rules that only the page's JavaScript kept, or that a phone tra
   holds such a reply back, asks the model once to put it right, and otherwise says that nothing was passed
   on. The prompt, the no-appointments message and two FAQ answers were reworded. The published text
   evaluation was run before these wording changes.
+
+### Phone checkpoint T2: a working phone call (2026-12-23, tested offline with stand-ins only)
+- **A transport, not a second agent.** `phone/call.py` moves audio and events between Twilio's stream and
+  `CallSession`. New shared rules went into `CallSession`: `said_goodbye()`, `check_in()`, `say_goodbye()`,
+  `end()` and `settled()`. The website uses none of them.
+- **Audio.** Twilio sends and plays 8 kHz mu-law. The caller's side is decoded and doubled to 16 kHz, 16-bit, in
+  80 ms pieces, so `Listener` and its cost tracking are unchanged (about 1 ms of CPU per second of audio on a
+  laptop). Python 3.14 has no `audioop`, and a 256-entry table is enough. The agent's side needs no
+  conversion: Deepgram is asked for mu-law.
+- **When a read-back was heard.** Twilio returns a mark when playback reaches it, but also after a `clear`. A mark
+  counts only if the whole reply was sent and it wasn't cut off. Without one, the read-back is cancelled.
+- **The end of a read-back.** An early listener runs while the agent speaks, so that words can interrupt. After the
+  mark there is a 0.2 s guard. If there was sound within 0.5 s of the end, recognition gets until 1 s after the last
+  sound. Any words, or sound that doesn't stop within 3 s, cancel the read-back. Only then is it reported as
+  delivered, and the listener for the answer gets no earlier audio. "Sound" is measured against the line's own noise.
+- **Echo.** The words must match the reply in sequence and must have been played in the last 1.5 s. Text alone would
+  take callers who repeat "Tuesday, January 12" for echo. Three words are needed; one or two are unclear and
+  cancel a read-back. After two echoes, only a key interrupts.
+- **Ending.** A goodbye is recognized in the agent's own reply, without a prompt change. It ends the call after 5 s,
+  unless a proposal is open, a turn is running or an outcome is unknown. After 15 s of silence the agent asks
+  again, repeating an open read-back in full. After 15 more it withdraws the proposal, says if an outcome is
+  unknown, and ends the call.
+- **Money.** The longest possible Twilio cost is held before a call is answered. Browser and phone share one
+  `DailyBudget`, and `hold()` checks and reserves in one step on one event loop, so requests can't pass the cap
+  together. Beyond the cap: the limit message and one emergency message per call, and one "closed" message a day
+  for each approved number.
+- **If our voice fails,** the stream closes and Twilio's free voice says fixed sentences. They never contain
+  details, because Twilio may keep a copy.
+- **Signatures** use Twilio's package. It is imported only when the phone is on. The audio connection is checked
+  against the `wss://` address from our own answer. Twilio's documentation doesn't say which form it signs, so the
+  first live call must confirm this; a mismatch refuses the call.
+- **Found by the tests:** at the time limit, the loop replaced its listener again and again before the limit could be
+  announced.
+- **Checked by breaking it:** 41 changes were made one at a time in a copy. The first run noticed 35. The other six were
+  weak tests, most of which checked only that nothing was booked, which a later timeout also ensures. They now check
+  that the read-back was never accepted as heard, and all 41 are noticed.
+- **Not tested:** real audio, echo, delay, spelling by phone, and Twilio's actual signature on the stream.
+
+**After the review of PR #10 (2026-12-23, tested offline only).** The review reproduced these problems with stand-ins:
+- **Echo could confirm a change.** A quiet echo of "Shall I go ahead?", arriving just after the read-back counted as
+  heard, was a yes. On the phone the read-backs now end in questions that contain no yes (`SPOKEN_QUESTIONS`), so
+  consent no longer depends on recognizing echo. A test fails if a read-back gets a question without such a form.
+- **Echo after the end of a reply** is now recognized too, and no longer becomes a caller's turn. Numbers, dates and
+  titles are compared in one spelling, and one word in five may differ, but never a number, a day or a month.
+- **A stream that drops while a change is saved** said that nothing had been done. It now says the outcome is unknown.
+  Twilio can ask for the last words before the call is cleaned up, and still gets the right ones.
+- **Emergency advice** can't be interrupted, and 988 is kept if speech fails later or a limit ends the call.
+- **An unclear read-back** is read again at once, and withdrawn after the second time. Before, the agent asked "Shall I go
+  ahead?" 15 s later with nothing left to confirm. A read-back repeated after a yes that wasn't used counts again.
+- **A handoff** states an unknown outcome before it ends the call.
+- **A server that stops** waits for calls that are being cleaned up. `kill_timeout` is 40 s, because a turn may take 30.
+- **Smaller:** sound that nobody could recognize makes a read-back unclear, and a repeated webhook counts as one call.
+- **Tests:** the shortened waits had left the real values of two thresholds untested. Two tests now use the real ones.
 
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`. Outside public

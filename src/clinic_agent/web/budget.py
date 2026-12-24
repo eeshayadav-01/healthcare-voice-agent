@@ -47,7 +47,7 @@ class DailyBudget:
         self._db = sqlite3.connect(path, isolation_level=None, timeout=5.0, check_same_thread=False)
         self._db.execute("CREATE TABLE IF NOT EXISTS spend (day TEXT PRIMARY KEY, usd REAL NOT NULL)")
 
-    def _today(self) -> str:
+    def today(self) -> str:
         return self._clock.now().astimezone(UTC).date().isoformat()
 
     def _total(self, day: str) -> float:
@@ -64,7 +64,7 @@ class DailyBudget:
 
     def spent(self) -> float:
         """Today's total without the money set aside for requests still running."""
-        day = self._today()
+        day = self.today()
         return max(0.0, self._total(day) - self._held.get(day, 0.0))
 
     def has_room(self, usd: float) -> bool:
@@ -72,7 +72,7 @@ class DailyBudget:
 
     def hold(self, usd: float, past_cap: bool = False) -> Hold | None:
         """Set `usd` aside, or None if the cap might be passed. `past_cap` is for emergency messages only."""
-        day = self._today()
+        day = self.today()
         if not past_cap and self._total(day) + usd > self.cap_usd:
             return None
         self._add(day, usd)

@@ -19,6 +19,7 @@ dependencies = [
     "websockets==17.4",
     "jinja2==3.1.6",
     "markdown-it-py==4.4.0",
+    "twilio==9.14.1",
 ]
 
 [dependency-groups]

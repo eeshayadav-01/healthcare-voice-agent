@@ -29,6 +29,8 @@ _ALLOWED_KEYS = {
     "kind", "reason", "rounds", "tool_calls", "degraded", "emergency_category", "affirmed", "count", "source",
     # Client timings (CP9): numbers and fixed labels reported by the browser.
     "recognition", "speech_detected", "endpointing_ms", "request_ms", "speech_start_ms", "response_gap_ms", "playback_ms",
+    # Phone calls (T2): `caller` is masked before it gets here.
+    "caller", "seconds", "turns", "estimated_usd",
 }
 
 

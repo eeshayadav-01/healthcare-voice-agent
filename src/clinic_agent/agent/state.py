@@ -206,6 +206,12 @@ class SessionState:
         if op is not None and op.turn == self.turn and op.authorized_turn is None:
             op.presented = False
 
+    def renew_pending(self) -> None:
+        """The read-back is about to be repeated in full: only a yes to that one, in the next turn, counts."""
+        op = self.pending
+        if op is not None:
+            op.turn, op.presented, op.authorized_turn = self.turn, False, None
+
     def take_pending(self) -> PendingOperation:
         """Remove the pending identity check or handoff once it has been carried out; settle() says how it went."""
         assert self.pending is not None
