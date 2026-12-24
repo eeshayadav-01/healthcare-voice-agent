@@ -797,6 +797,13 @@ const configured = api("/api/config").then((c) => {
   $("resetRow").hidden = !c.reset_enabled;
   if (c.own_data) $("resetNote").textContent = "Your calls use your own copy of the demo data. Reset it before repeating a call. It is deleted after 30 minutes without use.";
   if (c.closed) warn(c.closed);
+  if (c.phone) {
+    const link = document.createElement("a");
+    link.textContent = c.phone.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
+    link.href = `tel:${c.phone}`;
+    $("phoneSpot").replaceChildren(link);
+    $("phoneLine").hidden = false;
+  }
   ui.faults = c.faults_enabled;
   if (c.mode !== "live") $("modeLine").textContent = ui.about = "Offline stand-in: replies are rule-based, not Claude's";
 }).catch(() => {});

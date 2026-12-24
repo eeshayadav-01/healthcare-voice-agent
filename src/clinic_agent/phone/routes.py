@@ -6,7 +6,7 @@
 Every request must be signed by Twilio (https://www.twilio.com/docs/usage/webhooks/webhooks-security).
 The WebSocket must also bring the one-time code that was given to that same call.
 
-The caller's number decides who may call, and nothing else: it can be forged, so the
+The caller's number decides who may call when the line isn't public, and nothing else: it can be forged, so the
 agent never learns it and still asks for a name and date of birth. Each call gets
 fresh demo data, which is deleted when the call is over.
 """
@@ -44,6 +44,8 @@ WRAP_UP_S = 90.0  # after the limit on a call's length: a last reply, and the li
 LAST_WORDS_S = 30.0  # for Twilio's own voice, after the stream
 MAX_BILLED_S = visitors.MAX_CALL_S + CONNECT_S + WRAP_UP_S + LAST_WORDS_S
 MAX_MESSAGE = 65_536
+
+WEBSITE_SHARE_USD = 0.50  # strangers' phone calls stop while the day's budget still has this much for the website
 
 CLOSED = (
     "Thank you for calling. This demo has reached its daily spending limit, so it can't take calls until tomorrow. "
@@ -128,15 +130,25 @@ class Switchboard:
             answer.append(connect)
         return Response(str(answer), media_type="application/xml")
 
+    def _room_for_strangers(self) -> bool:
+        return self._budget.has_room(pricing.phone_usd(MAX_BILLED_S) + CALL_ROOM_USD + WEBSITE_SHARE_USD)
+
+    def public_number(self) -> str | None:
+        """The number to show on the demo page, while anyone may call it."""
+        return self._settings.public_number if self._settings.public_number and self._room_for_strangers() else None
+
     def _refusal(self, call_id: str, number: str) -> str | None:
         """Why this call can't be taken. If it can, its place and Twilio's price are set aside."""
-        if number not in self._settings.callers:
+        approved = number in self._settings.callers
+        if not approved and not self._settings.public_number:
             return "not_approved"
         again = (known := self._calls.get(call_id)) is not None and not known.connected  # Twilio asked twice
         if again:
             self._forget(call_id, 0.0)
         if len(self._calls) >= MAX_PHONE_CALLS or call_id in self._calls or not (again or self._counter.allows(number)):
             return "busy"
+        if not approved and not self._room_for_strangers():
+            return "website_share"
         price = pricing.phone_usd(MAX_BILLED_S)
         hold = self._budget.hold(price) if self._budget.has_room(price + CALL_ROOM_USD) else None
         if hold is None:

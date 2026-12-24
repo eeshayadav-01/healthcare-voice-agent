@@ -39,7 +39,7 @@ I defined these requirements:
 - **Truthful outcomes:** no claim of success unless the operation succeeded.
 - **Clinical boundary:** no medical advice.
 
-Real patient data and production authentication were out of scope. Telephone support was added later, for approved callers only. The clinic system behind the agent is a mock that I wrote.
+Real patient data and production authentication were out of scope. Telephone support was added later, either for approved callers only or as a public demo line. The clinic system behind the agent is a mock that I wrote.
 
 ## 3. System architecture
 
@@ -260,7 +260,7 @@ Current limitations:
 - In the browser, callers cannot interrupt by voice.
 - Spelling names by telephone is unreliable: one name needed three read-backs in the live test. Telephone results come from five calls by one caller on one handset, and speakerphone was not tested.
 - On the telephone, echo detection relies on estimated timing, constant background speech can prevent confirmation, and words spoken while the agent is thinking are not heard.
-- A caller's number can be forged. It limits who may call the demo and is never used as identity.
+- A caller's number can be forged, so it is never used as identity. On a public demo line, the daily budget is the main protection against unwanted calls.
 - Voice responses are still slow for a conversation, with a median delay of 3.7 s.
 - Slow spelling remains unreliable: 4 of 12 synthetic clips were cut short in the last measurement.
 - Emergency detection and medical refusals were tested with a small number of phrasings.

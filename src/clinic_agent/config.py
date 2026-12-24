@@ -27,7 +27,8 @@ class PhoneSettings:
 
     auth_token: str = field(repr=False)  # checks that a request comes from Twilio
     url: str  # this server's public address, exactly as Twilio uses it: https://example.com
-    callers: frozenset[str] = field(repr=False)  # who may call, as +15551234567
+    callers: frozenset[str] = field(repr=False)  # who may always call, as +15551234567
+    public_number: str | None = None  # our own number, shown on the demo page: anyone may call it
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,9 @@ def _daily_cap() -> float:
     return cap
 
 
+_NUMBER = r"\+[1-9]\d{7,14}"
+
+
 def _phone(public: bool, voice: bool) -> PhoneSettings | None:
     """Phone support needs everything. A mistake turns it off and leaves the website running."""
     names = ("TWILIO_AUTH_TOKEN", "CLINIC_PHONE_URL", "CLINIC_PHONE_CALLERS")
@@ -79,13 +83,17 @@ def _phone(public: bool, voice: bool) -> PhoneSettings | None:
         good_url = False
     problems = {
         "TWILIO_AUTH_TOKEN": not token, "CLINIC_PHONE_URL": not good_url,
-        "CLINIC_PHONE_CALLERS": not numbers or not all(re.fullmatch(r"\+[1-9]\d{7,14}", n) for n in numbers),
+        "CLINIC_PHONE_CALLERS": not numbers or not all(re.fullmatch(_NUMBER, n) for n in numbers),
         "CLINIC_PUBLIC": not public, "DEEPGRAM_API_KEY": not voice,
     }
     if wrong := [name for name, bad in problems.items() if bad]:
         logging.getLogger(__name__).warning("Phone support is off. Missing or not valid: %s", ", ".join(wrong))
         return None
-    return PhoneSettings(token, url.rstrip("/"), numbers)
+    ours: str | None = os.getenv("CLINIC_PHONE_PUBLIC_NUMBER", "").strip() or None
+    if ours and not re.fullmatch(_NUMBER, ours):
+        logging.getLogger(__name__).warning("Only approved numbers can call. Not valid: CLINIC_PHONE_PUBLIC_NUMBER")
+        ours = None
+    return PhoneSettings(token, url.rstrip("/"), numbers, ours)
 
 
 def load_settings() -> Settings:

@@ -36,6 +36,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from clinic_agent.agent.factory import build_provider
 from clinic_agent.agent.llm import LLMProvider
+from clinic_agent.agent.prompt import PUBLIC_GREETING
 from clinic_agent.backend.api import create_app
 from clinic_agent.backend.db import connect
 from clinic_agent.backend.seed import reset_database
@@ -367,7 +368,7 @@ def create_web_app(
         return {"mode": probe.mode, "model": probe.model, "faults_enabled": settings.enable_fault_injection,
                 "reset_enabled": settings.enable_admin or public, "own_data": public,
                 "closed": visitors.CAP_REACHED if public and not budget.has_room(CALL_ROOM_USD) else None,
-                "voice": deepgram is not None,
+                "voice": deepgram is not None, "phone": phone.public_number() if phone else None,
                 "clinic_today": clinic_today(clock).isoformat()}
 
     @app.get("/api/scenarios")
@@ -501,7 +502,8 @@ def create_web_app(
 
         def answer(path: Path) -> CallSession:
             return CallSession(provider_factory(), open_clinic(path), faq, clock,
-                               budget=budget, deepgram=deepgram.for_phone(), screen=False)
+                               budget=budget, deepgram=deepgram.for_phone(), screen=False,
+                               greeting=PUBLIC_GREETING if settings.phone.public_number else None)
 
         phone = Switchboard(settings.phone, budget, seed_database, answer, settings.db_path.parent / "phone-calls")
         app.include_router(phone.router)

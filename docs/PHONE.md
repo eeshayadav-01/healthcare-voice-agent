@@ -1,6 +1,6 @@
 # Phone calls through Twilio
 
-An approved caller dials a Twilio number and reaches the same agent as the website, under the same rules. Phone support is off until all of its settings are present. It was tested on five live calls on 2026-12-23 ([results](#results-2026-12-23)).
+A caller dials a Twilio number and reaches the same agent as the website, under the same rules. Phone support is off until all of its settings are present. It was tested on five live calls on 2026-12-23 ([results](#results-2026-12-23)).
 
 ```
 caller -> Twilio number -> POST /phone/incoming (signed) -> two-way audio stream -> WS /phone/audio (signed, one-time code)
@@ -11,7 +11,7 @@ caller -> Twilio number -> POST /phone/incoming (signed) -> two-way audio stream
 
 | | |
 |---|---|
-| Who may call | Only the numbers in `CLINIC_PHONE_CALLERS`. Others are rejected before the call is answered, which Twilio does not bill. A caller's number is never identity: the agent isn't told it, and asks for a name and date of birth |
+| Who may call | Only the numbers in `CLINIC_PHONE_CALLERS`, unless the line is [public](#let-anyone-call). Others are rejected before the call is answered, which Twilio does not bill. A caller's number is never identity: the agent isn't told it, and asks for a name and date of birth |
 | Requests | Every webhook and the audio connection must carry Twilio's signature, checked with Twilio's own package. The audio connection also needs a code that works once, for that call only, within 30 seconds |
 | Data | Each call gets a fresh copy of the demo data, deleted afterwards. A booking is therefore gone on the next call |
 | Read-backs | Count as heard only when Twilio confirms that playback finished, and only if the caller wasn't speaking across the end. If that is unclear, the agent reads it again at once. After two unclear attempts it withdraws the request and offers to read the details again |
@@ -41,6 +41,16 @@ These steps cost money and change your Twilio account, so do them yourself. Pric
    The token is in the Twilio Console under Account Info. The address has no path. The last one lists who may call.
 4. In the Twilio Console, open the number's voice configuration. For "A call comes in", choose Webhook, enter `https://sunrise-voice-agent.fly.dev/phone/incoming`, and choose HTTP POST. Leave call recording off.
 5. Check the server's log with `fly logs`. If a setting is missing or not valid, it says "Phone support is off" and names the setting, never its value.
+
+### Let anyone call
+
+`fly secrets set CLINIC_PHONE_PUBLIC_NUMBER=+15551234567`, with your Twilio number, shows it on the demo page and accepts calls from any number. Then:
+
+- The greeting says that this is a demo of a made-up clinic and asks callers not to share real personal details.
+- Strangers get a busy signal, and the page hides the number, once the daily budget has less than about $1.07 left: $0.50 is kept for the website, and the rest is what a new call needs. Approved numbers can still call.
+- The limits per number, two calls at once, and the daily cap also apply.
+
+A published number attracts unwanted calls. Each can cost a few cents, and with the limit of two calls at once, a few people can keep the line busy. `fly secrets unset CLINIC_PHONE_PUBLIC_NUMBER` closes it to strangers again.
 
 **Turn it off:** `fly secrets unset TWILIO_AUTH_TOKEN`. The website keeps running. The number's monthly fee continues until you release the number in Twilio.
 

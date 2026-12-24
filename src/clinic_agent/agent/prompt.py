@@ -121,4 +121,9 @@ Book, reschedule and cancel appointments; check a verified caller's appointments
 """
 
 
+# For a phone number that anyone may call, perhaps without having seen the demo page.
+PUBLIC_GREETING = (
+    f"Thank you for calling {CLINIC_NAME}. This is an automated demo of a made-up clinic, so please don't share any "
+    "real personal details. How can I help you today?"
+)
 GREETING = f"Thank you for calling {CLINIC_NAME}. This is the automated assistant. How can I help you today?"
