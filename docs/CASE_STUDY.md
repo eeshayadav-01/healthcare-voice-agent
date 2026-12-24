@@ -168,7 +168,7 @@ I also review every transcript of the live text evaluation, including the passin
 - **Root cause:** Two prompt rules overlapped. One prohibited medical advice, and the other routed prescription questions to staff. The application generates the staff offer itself, and that offer replaced the model's explanation.
 - **Resolution:** The first rule now requires the explanation before any staff offer, and the second applies only to refills. ([Commit](https://github.com/eeshayadav-01/healthcare-voice-agent/commit/cb6c1ae))
 - **Trade-off:** This is a prompt-level control. It makes the correct response more likely but does not guarantee it.
-- **Validation:** 5 of 5 calls answered properly after the change: [all the replies](../evals/manual/2026-12-22-medical-advice.json). The live evaluation includes a similar question.
+- **Validation:** 5 of 5 calls answered properly just after the change: [all the replies](../evals/manual/2026-12-22-medical-advice.json). On December 24 I asked the same question in six new calls, to match the size of the first sample, and 6 of 6 answered properly: [the retest](../evals/manual/2026-12-24-123626-medical-retest.json). The live evaluation includes a similar question.
 
 ### Ineffective timeout on in-process requests
 

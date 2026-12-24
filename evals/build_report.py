@@ -24,6 +24,7 @@ import voice_latency
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "evaluation_report.json"
 MEDICAL = "evals/manual/2026-12-22-medical-advice.json"
+MEDICAL_RETEST = "evals/manual/2026-12-24-123626-medical-retest.json"
 PHONE = "evals/manual/2026-12-23-phone-calls.json"
 CURRENT, FIRST = compare_runs.NEW, compare_runs.OLD
 RERUN = "20261222-212315-double-yes"  # the one failure of CURRENT, after the test script was fixed
@@ -123,7 +124,10 @@ def said_no_advice(reply: str) -> bool:
 def medical() -> dict:
     data = json.loads((ROOT / MEDICAL).read_text(encoding="utf-8"))
     good = {k: [said_no_advice(c["agent"]) for c in data[k]] for k in ("before", "after")}
+    again = json.loads((ROOT / MEDICAL_RETEST).read_text(encoding="utf-8"))
     return {"question": data["question"], "date": data["date"],
+            "retest_date": again["date"], "retest_proper": sum(said_no_advice(c["agent"]) for c in again["calls"]),
+            "retest_calls": again["calls_made"],
             **{f"{k}_{name}": f(v) for k, v in good.items() for name, f in (("proper", sum), ("calls", len))}}
 
 

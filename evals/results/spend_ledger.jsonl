@@ -28,3 +28,4 @@
 {"run": "20261222-211118", "cost_usd": 0.46295, "scenarios": 19}
 {"run": "20261222-212315-double-yes", "cost_usd": 0.06698, "scenarios": 1}
 {"run": "live-site-check-2026-12-23", "cost_usd": 0.0632, "scenarios": 0, "note": "First check of the hosted demo: 2 voice calls with a computer voice; Claude and Deepgram, from the server's own spending total"}
+{"run": "2026-12-24-123626-medical-retest", "cost_usd": 0.03621, "scenarios": 0, "note": "Six repeats of the medication question"}

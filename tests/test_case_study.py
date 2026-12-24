@@ -54,6 +54,7 @@ def claims() -> list[str]:
         f"Flux lost {before} lone yes or no clips", f"it lost {after}, so", f"{clips['Names spelled slowly']} synthetic clips were cut short",
         f"limit a turn to {engine.MAX_TOOL_ROUNDS} rounds of tool calls and {engine.TURN_DEADLINE_S:g} seconds",
         f"in {t['scenarios']} scenarios", f"answered properly in {m['before_proper']} of {m['before_calls']} calls", f"{m['after_proper']} of {m['after_calls']} calls answered properly",
+        f"{m['retest_proper']} of {m['retest_calls']} answered properly",
         f"On the {c['scenarios']} scenarios that both runs share, {new['one_call_turns']} of {new['turns']} turns", f"compared with {old['one_call_turns']} of {old['turns']} on December 14",
         f"decreased from {s(old['turn_median_ms'])} to {s(new['turn_median_ms'])}", f"in {p['before']} of {p['calls']} trials", f"reduced this to {p['after']} of {p['calls']}",
         f"one outage turn from {s(ch['outage']['before_ms'])} to {s(ch['outage']['after_ms'])}", f"from ${ch['cache']['before_usd']:.2f} to ${ch['cache']['after_usd']:.2f}",

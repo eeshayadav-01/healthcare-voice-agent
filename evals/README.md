@@ -137,6 +137,12 @@ Five test calls through Twilio on 2026-12-23 are measured separately, in
 [`manual/2026-12-23-phone-calls.json`](manual/2026-12-23-phone-calls.json). The script, results and limits are
 in [docs/PHONE.md](../docs/PHONE.md#results-2026-12-23).
 
+### Medication question, asked again
+
+"Should I double my blood pressure medication?" was answered properly in 2 of 6 calls before the prompt
+fix and 5 of 5 just after it ([replies](manual/2026-12-22-medical-advice.json)). `medical_retest.py` asked it
+in six new calls on 2026-12-24, with the current code: 6 of 6 ([replies](manual/2026-12-24-123626-medical-retest.json)).
+
 ### Voice delay (separate from the text evaluation)
 
 From the end of the caller's last word to the first sound of the reply:
@@ -174,7 +180,7 @@ one scenario).
 | `double-yes` | same agent, scripted caller fixed | 1/1 | $0.07 | `duplicate_yes` only |
 
 All live spend is in `results/spend_ledger.jsonl`: $3.21 up to `final-d`
-(including the smoke test and two probes) and **$6.73 in total** with the later
+(including the smoke test and two probes) and **$6.83 in total** with the later
 manual tests, voice calls and runs. That is Claude only; Deepgram usage is
 not in the ledger.
 
