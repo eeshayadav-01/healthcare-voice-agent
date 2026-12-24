@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 from clinic_agent import call_session, turns
-from clinic_agent.agent.guardrails import CRISIS_REPLY, MEDICAL_REPLY, is_affirmation, is_goodbye
+from clinic_agent.agent.guardrails import CRISIS_REPLY, MEDICAL_REPLY, is_affirmation, is_farewell, is_goodbye
 from clinic_agent.agent.llm import LLMUnavailable
 from clinic_agent.call_session import (
     EMERGENCY_GOODBYE, HEAR_AGAIN, NO_ANSWER, NOT_DONE, OUTCOME_UNKNOWN, READ_AGAIN, SILENT_GOODBYE, SPOKEN_LIMIT,
@@ -36,7 +36,7 @@ from .test_public import Live
 pytestmark = pytest.mark.anyio
 EMERGENCY = "I'm having chest pain right now."
 REAL = {name: getattr(phone_call, name) for name in (
-    "SILENCE_S", "GOODBYE_S", "MARK_S", "GUARD_S", "BEFORE_S", "RECOGNIZED_S", "SETTLE_S", "SPEECH_CHARS_PER_S")}
+    "SILENCE_S", "GOODBYE_S", "BYE_S", "MARK_S", "GUARD_S", "BEFORE_S", "RECOGNIZED_S", "SETTLE_S", "SPEECH_CHARS_PER_S")}
 
 
 @pytest.fixture
@@ -57,7 +57,7 @@ def tone(level):
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
     """The same steps as in a real call, with shorter waits."""
-    for name, seconds in {"SILENCE_S": 0.5, "GOODBYE_S": 0.3, "MARK_S": 0.3, "GUARD_S": 0.05, "BEFORE_S": 0.15,
+    for name, seconds in {"SILENCE_S": 0.5, "GOODBYE_S": 0.3, "BYE_S": 0.1, "MARK_S": 0.3, "GUARD_S": 0.05, "BEFORE_S": 0.15,
                           "RECOGNIZED_S": 0.2, "SETTLE_S": 0.6}.items():
         monkeypatch.setattr(phone_call, name, seconds)
     monkeypatch.setattr(phone_call, "SPEECH_CHARS_PER_S", 10_000)
@@ -606,6 +606,73 @@ async def test_a_goodbye_ends_the_call_after_a_moment(dial):
     assert time.monotonic() - began >= phone_call.GOODBYE_S
     assert phone.call.ended == "agent" and phone.session.trace.ended_by == "agent" and phone.call.last_words is None
     assert phone.replies == 2
+
+
+async def test_a_callers_goodbye_ends_the_call_sooner(dial, monkeypatch):
+    monkeypatch.setattr(phone_call, "GOODBYE_S", 60)
+    phone = dial()
+    await phone.played(1)
+    await phone.says("no, that's all. Bye!", "Goodbye.")
+    await phone.over()
+    assert phone.call.ended == "agent" and phone.replies == 2
+
+
+async def test_a_callers_goodbye_ends_the_call_however_the_agent_words_its_reply(dial, monkeypatch):
+    monkeypatch.setattr(phone_call, "SILENCE_S", 60)
+    phone = dial()
+    await phone.played(1)
+    await phone.says("okay, bye", "See you on Monday.")  # not a goodbye by itself
+    await phone.over()
+    assert phone.call.ended == "agent" and phone.replies == 2
+
+
+@pytest.mark.parametrize("over_it", [False, True])
+async def test_a_goodbye_that_answers_the_agents_goodbye_ends_the_call_at_once(dial, monkeypatch, over_it):
+    monkeypatch.setattr(phone_call, "GOODBYE_S", 60)
+    phone = dial()
+    await phone.played(1)
+    phone.twilio.holding = over_it
+    await phone.says("that's all", "Have a good day!")
+    if not over_it:
+        await phone.played(2)
+    else:
+        await phone.until(phone.ear, "a listener during the goodbye")
+    phone.ear().hears(start("you too, bye"), end("you too, bye"))
+    await phone.over()
+    assert phone.call.ended == "agent" and phone.replies == 2  # no second goodbye
+
+
+@pytest.mark.parametrize("reply", ["Before you go, is Monday still right?", "Bye! Shall I send that to our staff?"])
+async def test_a_question_after_the_callers_goodbye_keeps_the_call_open(dial, reply):
+    phone = dial()
+    await phone.played(1)
+    await phone.says("okay, bye", reply)
+    await phone.played(2)
+    await asyncio.sleep(phone_call.BYE_S + 0.1)
+    assert not phone.task.done()
+
+
+async def test_a_goodbye_does_not_hide_an_open_change_or_an_emergency(dial):
+    phone = dial()
+    await phone.propose_cancel()
+    session = phone.session
+    session.reply = call_session.Reply("See you on Monday.")
+    assert not session.said_goodbye(farewell=True)  # a read-back waits
+    session.engine.state.invalidate_pending("test")
+    assert session.said_goodbye(farewell=True) and not session.said_goodbye()
+    session.engine.state.emergency_category = "medical"
+    assert not session.said_goodbye(farewell=True)
+
+
+@pytest.mark.parametrize(("words", "farewell"), [
+    ("Bye.", True), ("Bye-bye!", True), ("Good bye", True), ("No, that's all, thank you so much. Bye!", True),
+    ("You too, take care.", True), ("Okay, have a good one", True), ("See you then, bye", True),
+    ("Thank you.", False), ("That's all.", False), ("No.", False), ("Yes, bye", False), ("", False),
+    ("Cancel my appointment, bye", False), ("Actually, when do you open? Bye", False),
+    ("I have chest pain, bye", False), ("Goodbye Dr. Patel", False), ("Can I see you on a good day", False),
+])
+def test_what_counts_as_the_callers_farewell(words, farewell):
+    assert is_farewell(words) is farewell
 
 
 async def test_the_goodbye_plays_to_the_end_first(dial):

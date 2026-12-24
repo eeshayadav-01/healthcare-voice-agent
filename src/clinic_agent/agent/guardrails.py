@@ -185,6 +185,20 @@ def is_goodbye(reply: str) -> bool:
     return bool(sentences) and "?" not in reply and bool(_GOODBYE.search(sentences[-1]))
 
 
+_LEAVING = re.compile(r"\b(?:good ?bye|bye|take care|you too|see you|have a (?:good|great|nice) (?:day|night|evening|weekend|one))\b")
+# Everything else a caller may say with it. Any other word could be a request, so then it isn't only a goodbye.
+_WITH_IT = set(
+    "no nope that's that is all it everything for now thanks thank you so very much ok okay alright great perfect "
+    "good goodbye bye see too then later soon take care have a nice day night evening weekend one and the your help".split()
+)
+
+
+def is_farewell(text: str) -> bool:
+    """True when the caller says goodbye and nothing else, so the call may end without another question."""
+    words = re.findall(r"[\w']+", text.lower().replace("\u2019", "'"))
+    return bool(_LEAVING.search(" ".join(words))) and all(w in _WITH_IT for w in words)
+
+
 # Deliberately narrow: missing a topic costs the caller one short question,
 # while seeing one that isn't there ends the call without context for staff.
 _TOPIC = re.compile(

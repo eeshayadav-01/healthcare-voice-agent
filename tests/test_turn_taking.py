@@ -133,3 +133,9 @@ def test_letters_that_already_spell_the_name_do_not_wait_long(text, asked):
 ])
 def test_what_counts_when_flux_never_calls_it_a_turn(text, asked, wait):
     assert unmarked_seconds(text, asked, confirming=False) == wait
+
+
+@pytest.mark.parametrize("asked", [
+    "How do you spell your last name?", "What's your date of birth?", "What's a good phone number?", "Have a good day!"])
+def test_a_goodbye_is_not_held_like_an_unfinished_answer(asked):
+    assert hold_seconds("Okay, bye.", asked, confirming=False) == GRACE_S

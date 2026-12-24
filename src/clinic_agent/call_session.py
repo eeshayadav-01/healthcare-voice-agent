@@ -399,11 +399,15 @@ class CallSession:
 
     # ----------------------------------------------------------------- ending
 
-    def said_goodbye(self) -> bool:
-        """The latest reply was a goodbye and nothing is left open, so the call may end if the caller adds nothing."""
+    def said_goodbye(self, *, farewell: bool = False) -> bool:
+        """The latest reply was a goodbye and nothing is left open, so the call may end if the caller adds nothing.
+
+        `farewell`: it answers a caller who said goodbye. Then any reply will do that asks nothing.
+        """
         state = self.engine.state
         open_work = self.lock.locked() or state.pending or state.in_flight or self.outcome_unknown
-        return not open_work and guardrails.is_goodbye(self.reply.text)
+        answered = farewell and not state.emergency_category and "?" not in self.reply.text
+        return not open_work and (answered or guardrails.is_goodbye(self.reply.text))
 
     def check_in(self) -> Reply:
         """The caller has gone quiet: ask again. A read-back is repeated in full, and has to be heard in full again."""

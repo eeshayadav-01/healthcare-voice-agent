@@ -31,7 +31,8 @@ from clinic_agent.phone import audio
 from clinic_agent.phone.echo import came_back, whose
 
 SILENCE_S = 15.0  # then the agent asks again, and after as long again it says goodbye
-GOODBYE_S = 5.0  # for the caller to add something after the agent's goodbye
+GOODBYE_S = 3.0  # for the caller to add something after the agent's goodbye
+BYE_S = 1.5  # the same, when the caller has said goodbye too
 MARK_S = 5.0  # Twilio's confirmation may come this much later than the audio's length suggests
 CHUNK_S = 0.08  # pieces of audio for Deepgram, the size it recommends
 
@@ -218,7 +219,7 @@ class PhoneCall:
 
     async def _talk(self) -> None:
         """Returns when the agent has ended the call."""
-        reply, last, asked_again = self.session.reply, False, False
+        reply, last, asked_again, farewell = self.session.reply, False, False, False
         while True:
             cut = await self._play(reply, last)
             if last:
@@ -226,8 +227,9 @@ class PhoneCall:
             if self._played.unclear:
                 reply = self.session.read_again()
                 continue
-            goodbye = not cut and self.session.said_goodbye()
-            heard = await self._hear(GOODBYE_S if goodbye else SILENCE_S)
+            closing = self.session.said_goodbye(farewell=farewell)
+            goodbye = closing and not cut
+            heard = await self._hear((BYE_S if farewell else GOODBYE_S) if goodbye else SILENCE_S)
             if heard is None and goodbye:
                 return
             if heard is None:
@@ -236,7 +238,9 @@ class PhoneCall:
             elif heard["type"] == "ended":  # a limit
                 reply, last = self.session.reply, True
             else:
-                asked_again = False
+                asked_again, farewell = False, guardrails.is_farewell(heard["text"])
+                if closing and farewell:  # both have said goodbye, so another reply would only delay the end
+                    return
                 reply, last = await self._answer(heard)
 
     async def _answer(self, heard: dict) -> tuple[Reply, bool]:

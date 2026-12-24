@@ -1233,7 +1233,7 @@ the review found rules that only the page's JavaScript kept, or that a phone tra
 - **Echo.** The words must match the reply in sequence and must have been played in the last 1.5 s. Text alone would
   take callers who repeat "Tuesday, January 12" for echo. Three words are needed; one or two are unclear and
   cancel a read-back. After two echoes, only a key interrupts.
-- **Ending.** A goodbye is recognized in the agent's own reply, without a prompt change. It ends the call after 5 s,
+- **Ending.** A goodbye is recognized in the agent's own reply, without a prompt change. It ended the call after 5 s (shortened later, see below),
   unless a proposal is open, a turn is running or an outcome is unknown. After 15 s of silence the agent asks
   again, repeating an open read-back in full. After 15 more it withdraws the proposal, says if an outcome is
   unknown, and ends the call.
@@ -1285,6 +1285,16 @@ the review found rules that only the page's JavaScript kept, or that a phone tra
 - **Money.** Strangers' calls stop while $0.50 of the day's budget is left for the website, beyond what a call needs
   (`WEBSITE_SHARE_USD`). The page then hides the number. The daily cap is unchanged.
 - **Greeting.** The usual one sounds like a real clinic. A public line says that it is a demo (`PUBLIC_GREETING`).
+
+### Hanging up sooner after a goodbye (2026-12-23, tested offline)
+- **Symptom.** In a sixth live call, the line stayed open for over 10 s after the caller's last words.
+- **Cause.** The log shows 3.0 s of end-of-turn waiting, 0.6 s for the reply, about 2 s of speech and the fixed 5 s after
+  the agent's goodbye. In addition, only the agent's wording could end a call: after a caller's "bye", a reply such as
+  "See you Monday" left it open for up to 30 s of silence.
+- **Fix.** `is_farewell()` recognizes a caller who says goodbye and nothing else. Their turn isn't held as an unfinished
+  answer. Any reply that asks nothing then ends the call after 1.5 s, or 3 s if only the agent has said goodbye. A
+  goodbye that answers the agent's goodbye ends the call at once.
+- **Unchanged.** An open read-back, a change being saved, an unknown outcome and an emergency still keep the call open.
 
 ### Pages brought up to date with the telephone (2026-12-23, tested offline and in Chrome)
 - **Demo page.** While the line is public and has budget, the number comes first and the browser call second. `/api/config`
