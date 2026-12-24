@@ -122,8 +122,8 @@ class World:
         return list(self.folder.glob("call-*"))
 
 
-@pytest.fixture
-async def world(tmp_path, clock, monkeypatch):
+@asynccontextmanager
+async def running_world(tmp_path, clock, monkeypatch, phone):
     budgets = []
 
     class Watched(DailyBudget):
@@ -145,7 +145,7 @@ async def world(tmp_path, clock, monkeypatch):
         return provider
 
     settings = Settings(db_path=tmp_path / "clinic.db", reference_date=REF_DATE, enable_admin=False, backend_url="",
-                        public=True, spend_path=tmp_path / "spend.db", client_ip_header="fly-client-ip", phone=PHONE)
+                        public=True, spend_path=tmp_path / "spend.db", client_ip_header="fly-client-ip", phone=phone)
     app = create_web_app(settings, clock, provider_factory=factory, deepgram=deepgram)
     running = uvicorn.Server(uvicorn.Config(app, port=0, log_level="critical", lifespan="on"))
     task = asyncio.create_task(running.serve())
@@ -157,6 +157,12 @@ async def world(tmp_path, clock, monkeypatch):
     running.should_exit = True
     async with asyncio.timeout(5):
         await task
+
+
+@pytest.fixture
+async def world(tmp_path, clock, monkeypatch):
+    async with running_world(tmp_path, clock, monkeypatch, PHONE) as world:
+        yield world
 
 
 # ------------------------------------------------------------- only from Twilio
@@ -542,7 +548,7 @@ GOOD = {"TWILIO_AUTH_TOKEN": TOKEN, "CLINIC_PHONE_URL": URL + "/", "CLINIC_PHONE
 @pytest.fixture
 def env(monkeypatch):
     monkeypatch.setattr(config, "load_dotenv", lambda: None)
-    for name in GOOD:
+    for name in (*GOOD, "CLINIC_PHONE_PUBLIC_NUMBER"):
         monkeypatch.delenv(name, raising=False)
     return lambda **values: [monkeypatch.setenv(k, v) for k, v in values.items()]
 
@@ -589,3 +595,55 @@ def test_without_the_phone_twilios_package_is_not_even_loaded(tmp_path):
 @pytest.mark.parametrize(("seconds", "minutes"), [(0, 1), (1, 1), (60, 1), (61, 2), (600, 10)])
 def test_twilio_bills_every_started_minute(seconds, minutes):
     assert pricing.phone_usd(seconds) == pytest.approx(minutes * (0.0085 + 0.0044))
+
+
+# ------------------------------------------------- a number that anyone may call
+
+PUBLIC = "+15305550100"
+
+
+@pytest.fixture
+async def opened(tmp_path, clock, monkeypatch):
+    phone = PhoneSettings(TOKEN, URL, frozenset({CALLER}), public_number=PUBLIC)
+    async with running_world(tmp_path, clock, monkeypatch, phone) as world:
+        yield world
+
+
+@pytest.mark.parametrize("number", [STRANGER, "anonymous", ""])
+async def test_anyone_may_call_a_public_number(opened, number):
+    assert (await opened.dial(number=number)).find("Connect") is not None
+
+
+async def test_callers_of_a_public_number_are_told_that_it_is_a_demo(opened):
+    async with opened.on_the_line(number=STRANGER) as twilio:
+        await opened.until(lambda: opened.deepgram.spoken, "the greeting")
+        greeting = opened.deepgram.spoken[0]
+        assert "demo" in greeting and "real personal details" in greeting
+        twilio.hang_up()
+        await opened.idle()
+
+
+async def test_strangers_leave_money_for_the_website_but_approved_callers_get_in(opened):
+    opened.budget.hold(1.0).settle(1.0)
+    assert (await opened.dial("CA1", STRANGER)).find("Reject") is not None  # free
+    assert opened.budget.spent() == 1.0
+    assert (await opened.dial("CA2", CALLER)).find("Connect") is not None
+
+
+async def test_the_page_shows_the_number_only_while_strangers_can_call(opened):
+    assert (await opened.web.get("/api/config")).json()["phone"] == PUBLIC
+    opened.budget.hold(1.0).settle(1.0)
+    assert (await opened.web.get("/api/config")).json()["phone"] is None
+
+
+async def test_without_a_public_number_the_page_shows_none(world):
+    assert (await world.web.get("/api/config")).json()["phone"] is None
+
+
+@pytest.mark.parametrize("value, number", [(PUBLIC, PUBLIC), ("", None), ("530-555-0100", None)])
+def test_a_wrong_public_number_leaves_the_line_to_approved_callers(env, caplog, value, number):
+    env(**GOOD, CLINIC_PHONE_PUBLIC_NUMBER=value)
+    phone = load_settings().phone
+    assert phone.public_number == number and phone.callers == {CALLER, OTHER}
+    assert ("CLINIC_PHONE_PUBLIC_NUMBER" in caplog.text) == (value == "530-555-0100")
+    assert "555-0100" not in caplog.text

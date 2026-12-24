@@ -139,12 +139,13 @@ class CallSession:
     def __init__(
         self, provider: LLMProvider, client: ClinicClient, faq: FaqKnowledgeBase, clock: Clock,
         *, budget: DailyBudget | None, deepgram: Deepgram | None = None, screen: bool = True,
+        greeting: str | None = None,
     ) -> None:
         # Wrapped here, not by the transport, so no call can reach the model without the budget.
         self.engine = build_engine(BudgetedProvider(provider, budget) if budget else provider, client, faq, clock)
         self.id = self.engine.session_id
         self.mode, self.model = provider.mode, provider.model
-        self.reply = Reply(self.engine.greeting)
+        self.reply = Reply(greeting or self.engine.greeting)
         self.trace = Trace(clinic_today(clock))
         self.lock = asyncio.Lock()  # one turn at a time
         self.started = self.last_used = time.monotonic()

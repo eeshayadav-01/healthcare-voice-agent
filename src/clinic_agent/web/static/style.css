@@ -70,6 +70,9 @@ body[data-view="before"] .wave i { background: #3F7570; }
 .state { text-align: center; min-height: 64px; }
 #stateText { font-size: 26px; font-weight: 500; letter-spacing: -.02em; }
 #stateHint { font-size: 15px; color: var(--pale); }
+.phoneline { text-align: center; margin: 0; }
+.phoneline a { color: #fff; font-weight: 600; white-space: nowrap; }
+.phoneline span { display: block; font-size: 15px; color: var(--pale); }
 .warn { background: #FFF6E0; border: 1px solid #E6CF94; color: #5E4300; border-radius: 10px; padding: 12px 16px; font-size: 15px; }
 
 body[data-view="during"] .stage { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 24px; align-items: start; padding-top: 28px; }

@@ -1279,6 +1279,13 @@ the review found rules that only the page's JavaScript kept, or that a phone tra
   any other answer the caller's own letters are used, so a name really spelled that way is asked about once.
 - **Trade-off.** Narrow on purpose. "Jon" is not questioned when "John" was heard. M/N and B/D mix-ups still rely on the read-back.
 
+### A phone number that anyone may call (2026-12-23, tested offline and in Chrome)
+- **Setting.** `CLINIC_PHONE_PUBLIC_NUMBER` shows our Twilio number on the demo page and opens the line. A wrong value is
+  reported by name, and the line stays with the approved callers.
+- **Money.** Strangers' calls stop while $0.50 of the day's budget is left for the website, beyond what a call needs
+  (`WEBSITE_SHARE_USD`). The page then hides the number. The daily cap is unchanged.
+- **Greeting.** The usual one sounds like a real clinic. A public line says that it is a demo (`PUBLIC_GREETING`).
+
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`. Outside public
   mode a burst of new sessions can still evict live ones (cap of 50, oldest first).

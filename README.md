@@ -25,7 +25,7 @@ bookings), truthful outcome reporting, and deterministic 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 1268, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 1278, no API key and no network (`uv run pytest`) |
 | Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Live voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
 | Case study | [docs/CASE_STUDY.md](docs/CASE_STUDY.md): design decisions, failure analysis, measured results and limitations |
@@ -182,7 +182,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 1268 deterministic tests, no API calls
+uv run pytest                          # 1278 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; logs spend)
 ```
 
@@ -249,6 +249,7 @@ reliability claim.
 | `CLINIC_DAILY_CAP_USD` | `2` | Public mode: the most to spend per day on Claude, Deepgram and Twilio calls. `0` closes the demo |
 | `CLINIC_SPEND_PATH` | `var/spend.db` | Public mode: where the day's total is kept |
 | `CLINIC_CLIENT_IP_HEADER` | | Public mode, behind a proxy: the header with the caller's address, such as `fly-client-ip` |
+| `CLINIC_PHONE_PUBLIC_NUMBER` | | Optional, as `+15551234567`: your Twilio number. It is shown on the demo page, and anyone may call it |
 | `TWILIO_AUTH_TOKEN`, `CLINIC_PHONE_URL`, `CLINIC_PHONE_CALLERS` | | Phone calls: how to check that a request comes from Twilio, this server's public address, and who may call. All three are needed, with public mode and Deepgram ([docs/PHONE.md](docs/PHONE.md)) |
 
 ## Limitations
