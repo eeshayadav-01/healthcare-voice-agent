@@ -204,6 +204,9 @@ class ConversationEngine:
         self._answer_owed = bool(unspoken)
         notes = [n for n in (CANCEL_NOTES.get(reason or ""), _unspoken_note(unspoken) if unspoken else None) if n]
         self.state.note_spelling(guardrails.spelled_letters(text))
+        self.state.words_said.update(guardrails.name_words(text))
+        for name in self._offered_spelling:
+            self.state.spelling_offered.setdefault(name, self.state.turn - 1)
         if self._offered_spelling and guardrails.is_affirmation(text):
             self.state.note_spelling(self._offered_spelling)
         if guardrails.is_handoff_request(text):

@@ -89,7 +89,7 @@ Seven of the 42 delays were over 4 s. Not measured: the delay as heard with a st
 
 ## Known limits
 
-- Phone audio carries less detail than a browser microphone, and spelling is a weak area: "Noah" was heard as N, O, H and took three read-backs.
+- Phone audio carries less detail than a browser microphone, and spelling is a weak area: "Noah" was heard as N, O, H and took three read-backs. The agent now asks "Is that Noah, spelled N-O-A-H?" when an A or E seems to be lost next to a similar-sounding letter. That is tested offline, not yet on a call. Other mix-ups, such as M and N, still depend on the read-back.
 - Echo is recognized by matching words and timing, which is a guess. Echo that is missed can add an odd turn, but can't confirm a change. A caller who repeats the agent's last words at once may have to say them again. After two echoes in a call, only a key press interrupts, and the caller isn't told so.
 - Constant background speech, such as a television next to the phone, can prevent a read-back from being confirmed. Nothing is changed in that case.
 - Words spoken while the agent is thinking, or during its last words before hanging up, aren't heard.

@@ -34,6 +34,9 @@ state decides what is currently permitted:
   * spelled (CP8): letter runs the caller spelled out in this call, taken
     from their words by the engine. Registration needs both names among
     them. Kept in memory only, never logged.
+  * words_said, spelling_offered: the words the caller has said, and the
+    names whose full spelling they were asked about, with the turn. Letters
+    that lack one the phone easily loses are asked about once. Not logged.
   * registrations (CP8): registrations completed in this call (at most one).
 """
 
@@ -113,6 +116,8 @@ class SessionState:
     caller_notes: list[str] = field(default_factory=list)
     caller_notes_turn: int = 0
     spelled: list[str] = field(default_factory=list)
+    words_said: set[str] = field(default_factory=set)
+    spelling_offered: dict[str, int] = field(default_factory=dict)
     registrations: int = 0
     emergency_detected: bool = False
     emergency_category: str | None = None
@@ -304,6 +309,10 @@ class SessionState:
     def note_spelling(self, runs: list[str]) -> None:
         """Letters the caller spelled in this turn, or said yes to when the agent read them out. Not logged."""
         self.spelled.extend(r for r in runs if r not in self.spelled)
+
+    def must_offer_spelling(self, name: str) -> bool:
+        """True until the caller has had a turn to answer whether this is how their name is spelled."""
+        return self.spelling_offered.setdefault(name, self.turn) == self.turn
 
     # --------------------------------------------------- recovery and safety
 

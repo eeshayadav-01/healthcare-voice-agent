@@ -1270,6 +1270,15 @@ the review found rules that only the page's JavaScript kept, or that a phone tra
 - **Smaller:** sound that nobody could recognize makes a read-back unclear, and a repeated webhook counts as one call.
 - **Tests:** the shortened waits had left the real values of two thresholds untested. Two tests now use the real ones.
 
+### After the live phone calls: lost letters in a spelled name (2026-12-23, tested offline only)
+- **Symptom.** In test call 1, "Noah" was heard as N-O-H, and the name was right only on the third read-back.
+- **Cause.** The name of A begins the name of H, so "A, H" can be heard as "H". That is likely, not proven: words aren't
+  logged. The prompt said to offer the best guess when the letters don't match the name, but nothing enforced it.
+- **Fix.** `register_patient` is refused while the letters are a name the caller said, less an A or E beside a letter that
+  sounds like it (`name_with_lost_letter`). The refusal has the question to ask. A plain yes counts as the spelling; after
+  any other answer the caller's own letters are used, so a name really spelled that way is asked about once.
+- **Trade-off.** Narrow on purpose. "Jon" is not questioned when "John" was heard. M/N and B/D mix-ups still rely on the read-back.
+
 ### Still open from the PR #1 review
 - Finding 9, in part: `CLINIC_ENABLE_FAULTS` still defaults to `true`. Outside public
   mode a burst of new sessions can still evict live ones (cap of 50, oldest first).

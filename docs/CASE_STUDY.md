@@ -238,7 +238,9 @@ I then made the five test calls defined in the [phone guide](PHONE.md) through T
 
 Across the 42 replies, the median delay was 2.9 s and the longest was 6.5 s. Seven took more than 4 s. The server measures this delay up to the moment audio leaves it, so the caller waits slightly longer. No call produced a wrong or unconfirmed change. The [measurements](../evals/manual/2026-12-23-phone-calls.json) are in the repository.
 
-Spelling missed its target. The agent repeatedly heard "Noah" as N, O, H, possibly because "A, H" runs together when spoken. The read-back exposed the error each time, so the wrong name was never registered, but the correction took about two and a half minutes. In two other calls, a reply to a complete read-back did not count as a clear yes, and the agent asked again. The logs do not store what callers say, so I could not determine the cause.
+Spelling missed its target. The agent repeatedly heard "Noah" as N, O, H, possibly because "A, H" runs together when spoken. The read-back exposed the error each time, so the wrong name was never registered, but the correction took about two and a half minutes. The prompt already told the model to offer its best guess when the letters did not match the name, but nothing enforced it. The application now does: when the caller has said a name and the letters lack an A or E that is easily lost beside a similar-sounding letter, it refuses to continue until the agent has asked, for example, "Is that Noah, spelled N-O-A-H?" The change is tested offline and has not yet been measured on a call.
+
+In two other calls, a reply to a complete read-back did not count as a clear yes, and the agent asked again. The logs do not store what callers say, so I could not determine the cause.
 
 These samples are too small to establish reliability. They were useful for finding defects and measuring latency and cost under the tested conditions. The [Evaluations page](../src/clinic_agent/web/pages/evaluations.html) documents the sources, the comparison between runs and the limitations.
 
@@ -267,7 +269,7 @@ Current limitations:
 
 Planned work, in order of priority:
 
-1. Improve spelling by telephone. When the letters do not match the spoken name, the agent could offer the likely spelling and ask the caller to confirm it. Then repeat the same test call.
+1. Repeat the spelling test call to measure the new spelling question, and extend it to other letters that are easily confused, such as M and N.
 2. Repeat the browser and telephone measurements with more speakers, realistic background noise and a speakerphone.
 3. Reduce the voice delay, starting with end-of-turn detection.
 4. For a real clinic deployment: add production authentication, a separate queue for staff requests, and clinical and privacy reviews before any patient use.

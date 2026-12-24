@@ -328,6 +328,24 @@ def offered_spelling(reply: str) -> list[str]:
     return [] if _NOT_ONE_SPELLING.search(asked.lower()) else spelled_letters(asked)
 
 
+# Letters whose names share a sound with "A" or "E": "A, H" is easily heard as "H", and "B, E" as "B".
+_SOUNDS_LIKE = {"a": "ahjk", "e": "bcdegptvz"}
+
+
+def name_with_lost_letter(letters: str, said: set[str]) -> str | None:
+    """The name the caller said that these letters spell, less one A or E lost next to a letter that sounds like it.
+
+    "noh" is "noah" when the caller said "Noah" (live phone test call 1). "jon" is not
+    "john": H doesn't sound like O or N, so it is taken as a spelling of its own.
+    """
+    for name in sorted(said):
+        for i, letter in enumerate(name):
+            beside = name[max(i - 1, 0):i] + name[i + 1:i + 2]
+            if name[:i] + name[i + 1:] == letters and any(b in _SOUNDS_LIKE.get(letter, "") for b in beside):
+                return name
+    return None
+
+
 def spelled_words(words: list[str], runs: list[str]) -> set[int]:
     """Which of a name's words (indexes) the caller spelled.
 
