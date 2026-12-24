@@ -69,7 +69,7 @@
     <section aria-labelledby="turn">
       <h2 id="turn">Lifecycle of an appointment change</h2>
       <ol class="turnsteps">
-        <li><h3>End-of-turn detection</h3><p>Deepgram Flux marks the end of the turn. The server holds it for {{ limits.hold }} s in case the caller continues, {{ limits.hold_yes }} s after a yes to a read-back, and {{ "%g" % limits.hold_detail }} s during an incomplete number, date or spelling.</p></li>
+        <li><h3>End-of-turn detection</h3><p>Deepgram Flux marks the end of the turn. The server holds it for {{ limits.hold }} s in case the caller continues, {{ limits.hold_complete }} s after a complete answer such as a question or a full birth date, {{ limits.hold_yes }} s after a yes to a read-back, and {{ "%g" % limits.hold_detail }} s during an incomplete number, date or spelling.</p></li>
         <li><h3>Deterministic guardrails</h3><p>An emergency phrase returns a fixed script without a model call. Code also determines whether the caller gave an unambiguous yes.</p></li>
         <li><h3>Model and tool selection</h3><p>Claude can look up information or propose a change. It cannot commit a change on its own.</p></li>
         <li><h3>Validated read-back</h3><p>The application generates the confirmation question from validated data, and Aura-2 speaks it. On the telephone, the question is worded so that its echo cannot count as a yes.</p></li>

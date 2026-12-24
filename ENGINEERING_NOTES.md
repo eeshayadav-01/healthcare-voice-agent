@@ -589,6 +589,10 @@ differ:
   what the agent just asked), and not at all for a plain no or a complete
   phone number. In the last run 0 of 18 ordinary sentences and 0 of 12 slow
   phone numbers were cut. *Trade-off:* that wait is part of every reply's delay.
+- **Since 2026-12-24, 0.4 s after a complete answer** (a question, a full birth date, a
+  goodbye), measured with `evals/turn_wait.py`: 24 of 63 synthetic turns got shorter and
+  no unpaused one was newly cut; 1 of 24 with a pause was. A plain yes keeps 0.9 s,
+  because "Yes. What are your hours?" was cut at 0.4 s. Not yet measured on real calls.
 - **Slow spelling is still the weak spot.** With 0.8-1.5 s between isolated
   synthetic letters, 4 of 12 were cut (one cause was fixed afterwards and not
   re-measured), and many letters were misheard. The

@@ -6,8 +6,9 @@ spelled name said slowly comes back as several turns, and "yes ... but not
 Tuesday" comes back as "yes" first. Ordinary sentences are cut too, at a comma
 (13 of 48). So a turn is held for a moment and joined with whatever the caller
 says next: longest for an answer that is plainly incomplete, a little longer for
-a yes that would commit a change, and not at all for a plain no or a complete
-phone number.
+a yes that would commit a change, only briefly for an answer that is complete
+(a question, a full birth date, a goodbye), and not at
+all for a plain no or a complete phone number.
 
 It lives on the server, not in the page, because a phone transport would need
 the same rules.
@@ -24,6 +25,7 @@ DETAIL_HOLD_S = 3.0  # covers a pause of about 2 s between groups of digits or l
 # that a turn started or ended (seen with synthetic and recorded speech).
 UNMARKED_NO_S = 1.0
 GRACE_S = 0.9  # the rest of a sentence cut at a comma showed up within 0.76 s
+COMPLETE_HOLD_S = 0.4  # nothing more is expected; evals/turn_wait.py compares it with GRACE_S
 YES_HOLD_S = 1.2  # covers "yes ... but" with a pause of just under a second
 
 _ONES = {w: 1 for w in "zero oh o one two three four five six seven eight nine".split()}
@@ -101,6 +103,14 @@ def _birth_date_unfinished(text: str, tokens: list[str], digits: str) -> bool:
     return len(digits) < 5 and not re.search(r"\d{4}$", text.rstrip(" ."))
 
 
+def _birth_date_complete(tokens: list[str], asked: str) -> bool:
+    """Ends in a year that can't go on: "1985" or "eighty five", but not "nineteen eighty" or "19"."""
+    if len(tokens) < 3 or not (re.fullmatch(r"(?:19|20)\d\d", tokens[-1]) or (tokens[-1] in _ONES and tokens[-2] in _TENS)):
+        return False
+    # The date alone, when the name was asked for too: the name may follow.
+    return not re.search(r"\bname\b", asked.lower()) or sum(t.isalpha() and t not in _NUMBERS for t in tokens) >= 3
+
+
 def hold_seconds(text: str, asked: str, *, confirming: bool) -> float:
     """How long to wait for more before passing `text` on (0: not at all).
 
@@ -112,15 +122,15 @@ def hold_seconds(text: str, asked: str, *, confirming: bool) -> float:
     if not tokens:
         return 0
     if is_farewell(text):
-        return GRACE_S  # whatever the agent had asked for, this isn't the start of it
+        return COMPLETE_HOLD_S  # whatever the agent had asked for, this isn't the start of it
     wanted = None if confirming else _asked_for(asked)
     if text.rstrip().endswith("?") and (not wanted or len(tokens) > 4):  # Flux can put one after "b k"
-        return GRACE_S
+        return GRACE_S if confirming else COMPLETE_HOLD_S
     yes = any(is_affirmation(text, kind) for kind in _KINDS)
     if (yes and confirming) or (wanted == "spelling" and (yes or is_plain_no(text))):
         return YES_HOLD_S
     if yes or is_plain_no(text):
-        return GRACE_S if yes else 0
+        return GRACE_S if yes else 0  # not less for a yes: "Yes. What are your hours?" comes in two pieces
 
     digits = _trailing_digits(tokens)
     if wanted == "spelling":
@@ -133,6 +143,8 @@ def hold_seconds(text: str, asked: str, *, confirming: bool) -> float:
         unfinished = _phone_unfinished(digits)
     elif wanted == "birth":
         unfinished = _birth_date_unfinished(lowered, tokens, digits)
+        if not unfinished and _birth_date_complete(tokens, asked):
+            return COMPLETE_HOLD_S
     else:
         unfinished = len(digits) >= 3 and _phone_unfinished(digits) and not _MONTH.search(lowered)
     if unfinished or tokens[-1] in _DANGLING or _ends_in_letters(tokens):

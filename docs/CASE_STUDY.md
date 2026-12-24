@@ -77,7 +77,7 @@ The first version used Chrome's built-in speech APIs, which needed no additional
 
 Three problems required specific handling:
 
-- **End-of-turn detection.** Flux responds quickly but can end a turn at a pause. In testing, "Yes... but not Tuesday" was first delivered as "yes", which would have authorized the change. The server therefore holds a turn for 0.9 s by default, 1.2 s after a yes to a read-back, and 3 s during an incomplete phone number, date or spelling. This reduces premature endings at the cost of added latency.
+- **End-of-turn detection.** Flux responds quickly but can end a turn at a pause. In testing, "Yes... but not Tuesday" was first delivered as "yes", which would have authorized the change. The server therefore holds a turn for 0.9 s by default, 0.4 s after a complete answer such as a question or a full birth date, 1.2 s after a yes to a read-back, and 3 s during an incomplete phone number, date or spelling. This reduces premature endings at the cost of added latency.
 - **Short utterances.** In tests with synthetic voices, Flux lost 11 of 48 lone yes or no clips that followed digital silence. With low-level noise added, it lost 0 of 96, so the browser mixes faint noise into the microphone signal.
 - **Playback state.** A read-back can be confirmed only after its audio has finished playing. If the caller interrupts it, the pending change is cancelled.
 
@@ -136,7 +136,7 @@ Each change therefore carries an idempotency key. If the backend receives the sa
 
 I validated the system at four levels, each designed to expose different kinds of failure.
 
-1. **Deterministic tests.** 1,314 offline tests cover the backend, guardrails, session state and conversation engine. A scripted model makes deliberate mistakes, such as confirming too early. I also removed individual safeguards to determine whether the regression tests would fail.
+1. **Deterministic tests.** 1,324 offline tests cover the backend, guardrails, session state and conversation engine. A scripted model makes deliberate mistakes, such as confirming too early. I also removed individual safeguards to determine whether the regression tests would fail.
 2. **Live text evaluation.** A scripted caller interacts with the real model in 19 scenarios. Pass criteria are based primarily on database and session state, with a few checks on the wording.
 3. **Exploratory voice testing.** I called the agent from Chrome and tried to make it fail. On December 14 I made 10 calls with 124 turns, and identified [eight issues](../evals/manual/2026-12-14-browser-session.md).
 4. **Live telephone testing.** On December 23 I made five test calls through Twilio, each aimed at one risk: spelling, an interrupted read-back, an emergency, a hang-up and an identity check.
@@ -231,6 +231,8 @@ I also look for other defects with the same cause. The mechanism that replaced t
 - **Prompt caching.** Every call begins with the same system prompt and tool definitions. Caching them across calls reduced the cost of a full evaluation run from $0.62 to $0.40.
 
 Of the 3.7 s median browser voice delay, about 1.3 s is end-of-turn detection, 1.9 s is reply generation, and 0.4 s is the time to first audio. Reply generation accounts for approximately half of the browser voice delay. Most of the remainder is spent confirming that the caller has finished speaking.
+
+On December 24 I reduced that wait to 0.4 s after answers that are already complete. In [a recording of synthetic callers](../evals/README.md#a-shorter-wait-after-complete-answers), this shortened 24 of 63 turns and lowered the average wait from 1.05 s to 0.86 s. An earlier version also shortened the wait after a plain yes, but it cut off callers who continued with a question, so I removed that part. The browser and telephone delays in this document were measured before the change.
 
 ## 13. Measured results
 

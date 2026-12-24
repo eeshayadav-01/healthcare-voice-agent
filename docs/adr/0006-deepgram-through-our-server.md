@@ -24,7 +24,7 @@ In the browser, the microphone is muted while the agent speaks. Telephone calls 
 
 ## Trade-offs
 
-In the browser, callers interrupt with a button or the Esc key, not by voice. Audio is sent to a third party. Flux is configured to end turns quickly, so the server holds each turn for 0.9 s in case the caller continues (1.2 s after a yes to a read-back, and 3 s during an incomplete number, date or spelling). This hold contributes to the voice delay.
+In the browser, callers interrupt with a button or the Esc key, not by voice. Audio is sent to a third party. Flux is configured to end turns quickly, so the server holds each turn for 0.9 s in case the caller continues (0.4 s after a complete answer since 2026-12-24, 1.2 s after a yes to a read-back, and 3 s during an incomplete number, date or spelling). This hold contributes to the voice delay.
 
 ## Evidence
 

@@ -28,7 +28,7 @@ bookings), truthful outcome reporting, and deterministic 911/988 escalation.
 
 | | |
 |---|---|
-| Deterministic tests | 1314, no API key and no network (`uv run pytest`) |
+| Deterministic tests | 1324, no API key and no network (`uv run pytest`) |
 | Live text evaluation | 19 scenarios against the real model, with measured latency and cost: [evals/README.md](evals/README.md) |
 | Browser voice delay | median 3.7 s over 16 spoken turns in 3 calls, end of speech to first sound: [how it was measured](evals/README.md#voice-delay-separate-from-the-text-evaluation) |
 | Telephone calls | five test calls by one caller: median 2.9 s over 42 replies, measured at the server, so not comparable with the browser figure. No unconfirmed changes, but one spelled name took three read-backs: [results](docs/PHONE.md#results-2026-12-23) |
@@ -188,7 +188,7 @@ Emily Johnson (2001-01-09), David Nguyen (1968-09-18), Aisha Khan
 ## Testing and evaluation
 
 ```bash
-uv run pytest                          # 1314 deterministic tests, no API calls
+uv run pytest                          # 1324 deterministic tests, no API calls
 uv run python evals/live_e2e.py        # 19 live text scenarios (costs money; logs spend)
 ```
 

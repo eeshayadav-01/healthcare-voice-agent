@@ -121,8 +121,8 @@ async def test_every_page_has_the_same_menu(site):
 async def test_the_architecture_page_states_the_limits_in_the_code(site):
     html = " ".join((await site.get("/architecture")).text.split())
     assert "The model proposes. The application decides." in html
-    assert (turns.GRACE_S, turns.YES_HOLD_S, turns.DETAIL_HOLD_S) == (0.9, 1.2, 3.0)
-    assert "holds it for 0.9 s in case the caller continues, 1.2 s after a yes to a read-back, and 3 s during an incomplete number" in html
+    assert (turns.GRACE_S, turns.COMPLETE_HOLD_S, turns.YES_HOLD_S, turns.DETAIL_HOLD_S) == (0.9, 0.4, 1.2, 3.0)
+    assert "holds it for 0.9 s in case the caller continues, 0.4 s after a complete answer such as a question or a full birth date, 1.2 s after a yes to a read-back, and 3 s during an incomplete number" in html
     assert "after 8 rounds of tool calls or 30 seconds" in html
     assert "2 failed checks lock verification for the call" in html and "after 0.5 s" in html and "5 s limit" in html
 

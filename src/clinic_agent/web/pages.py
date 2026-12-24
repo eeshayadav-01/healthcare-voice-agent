@@ -68,7 +68,7 @@ def _render(name: str, **data: object) -> str:
 def architecture(backend_timeout_s: float) -> str:
     # Limits come from the code that applies them, so the page can't fall behind it.
     return _render("architecture.html", limits={
-        "hold": turns.GRACE_S, "hold_yes": turns.YES_HOLD_S, "hold_detail": turns.DETAIL_HOLD_S,
+        "hold": turns.GRACE_S, "hold_complete": turns.COMPLETE_HOLD_S, "hold_yes": turns.YES_HOLD_S, "hold_detail": turns.DETAIL_HOLD_S,
         "rounds": engine.MAX_TOOL_ROUNDS, "deadline": engine.TURN_DEADLINE_S,
         "attempts": executor.MAX_VERIFY_ATTEMPTS, "retry_delay": executor.RETRY_DELAY_S,
         "backend_timeout": backend_timeout_s,
