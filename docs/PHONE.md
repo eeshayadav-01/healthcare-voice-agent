@@ -1,6 +1,6 @@
 # Phone calls through Twilio
 
-An approved caller dials a Twilio number and reaches the same agent as the website, under the same rules. Phone support is off until all of its settings are present. It has been tested only with stand-ins so far: no live phone call has been measured yet.
+An approved caller dials a Twilio number and reaches the same agent as the website, under the same rules. Phone support is off until all of its settings are present. It was tested on five live calls on 2026-12-23 ([results](#results-2026-12-23)).
 
 ```
 caller -> Twilio number -> POST /phone/incoming (signed) -> two-way audio stream -> WS /phone/audio (signed, one-time code)
@@ -72,9 +72,24 @@ Call from an ordinary phone held to the ear, in a quiet room. Use only the made-
 
 The bars are starting points, not results. The five calls should cost less than $1 together.
 
+### Results, 2026-12-23
+
+One caller, one handset, no speakerphone. Delays and costs come from the server's log ([data](../evals/manual/2026-12-23-phone-calls.json)). The rest is what the caller reported or what the log shows.
+
+| Call | Result | Turns | Length | Median delay | Longest | Estimated cost |
+|---|---|---|---|---|---|---|
+| 1. Booking | Booked. Name right on the third read-back: **misses the bar** | 18 | 303 s | 3.1 s | 6.5 s | $0.25 |
+| 2. Interrupted read-back | Pass. An extra read-back came first, because a reply didn't count as a clear yes | 6 | 75 s | 2.3 s | 3.6 s | $0.08 |
+| 3. Emergency | 911 message after 1.8 s, not interrupted. Nothing booked; the wording of the refusal wasn't noted | 3 | 50 s | 2.7 s | 3.8 s | $0.05 |
+| 4. Hang-up | Pass. Nothing was moved | 7 | 106 s | 2.6 s | 3.6 s | $0.10 |
+| 5. No appointments | Identity check failed once, then passed. The wording of the answer wasn't noted | 8 | 110 s | 3.1 s | 4.4 s | $0.09 |
+| **All** | **No wrong or unconfirmed changes** | **42** | **644 s** | **2.9 s** | **6.5 s** | **$0.57** |
+
+Seven of the 42 delays were over 4 s. Not measured: the delay as heard with a stopwatch, echo on a speakerphone, and Twilio's actual bill.
+
 ## Known limits
 
-- Phone audio carries less detail than a browser microphone, and slow spelling was already a weak area.
+- Phone audio carries less detail than a browser microphone, and spelling is a weak area: "Noah" was heard as N, O, H and took three read-backs.
 - Echo is recognized by matching words and timing, which is a guess. Echo that is missed can add an odd turn, but can't confirm a change. A caller who repeats the agent's last words at once may have to say them again. After two echoes in a call, only a key press interrupts, and the caller isn't told so.
 - Constant background speech, such as a television next to the phone, can prevent a read-back from being confirmed. Nothing is changed in that case.
 - Words spoken while the agent is thinking, or during its last words before hanging up, aren't heard.

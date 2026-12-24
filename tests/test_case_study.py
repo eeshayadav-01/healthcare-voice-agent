@@ -2,6 +2,7 @@
 
 import json
 import re
+from statistics import median
 
 import pytest
 
@@ -27,6 +28,19 @@ def s(ms: float) -> str:
     return f"{ms / 1000:.1f} s"
 
 
+def phone_claims() -> list[str]:
+    """The five live phone calls, from the measurements saved from the server's log."""
+    calls = json.loads((PROJECT_ROOT / "evals/manual/2026-12-23-phone-calls.json").read_text(encoding="utf-8"))["calls"]
+    gaps = [gap for call in calls for gap in call["response_gap_ms"]]
+    assert len(calls) == 5 and sum(gap > 4000 for gap in gaps) == 7 and "Seven took more than 4 s" in FLAT
+    assert calls[0]["read_backs"].count("register") == 3 and "right on the third read-back" in FLAT
+    assert not calls[2]["tools"]  # nothing was booked in the emergency call
+    assert calls[3]["tools"][-1] == ["reschedule_appointment", True]  # proposed, never confirmed
+    rows = [f"| {s(median(call['response_gap_ms']))} | ${call['estimated_usd']:.2f} |" for call in calls]
+    return [*rows, f"The 911 message started after {s(calls[2]['response_gap_ms'][0])}",
+            f"Across the {len(gaps)} replies, the median delay was {s(median(gaps))} and the longest was {s(max(gaps))}", "Seven took more than 4 s"]
+
+
 def claims() -> list[str]:
     """Every sentence part that holds a measurement, built from the result files and the code."""
     t, v, c, ch = R["text"], R["voice"], R["comparison"], R["changes"]
@@ -47,7 +61,7 @@ def claims() -> list[str]:
         f"${t['cost_per_call_usd']:.3f} on average | {t['scenarios']} calls",
         f"median {s(v['median_ms'])}, range {v['min_ms'] / 1000:.1f} to {s(v['max_ms'])} | {v['turns']} turns in {v['calls']} calls, one speaker",
         f"a median delay of {s(v['median_ms'])}", f"remains {t['passed']} of {t['scenarios']}", "one run passed 19 of 19 while",  # checked below
-        "the 5 second limit",
+        "the 5 second limit", *phone_claims(),
     ]
 
 
@@ -104,7 +118,7 @@ def test_the_site_shows_the_same_text():
     words = re.sub(r"&quot;", '"', re.sub(r"&amp;", "&", " ".join(re.sub(r"<[^>]+>", " ", html).split())))
     for name in SECTIONS:
         assert name in words
-    assert html.count("<h2") == 16 and html.count("<table>") == TEXT.count("|---|---")
+    assert html.count("<h2") == 16 and html.count("<table>") == len(re.findall(r"^\|(?:---\|)+$", TEXT, re.M))
     assert "](" not in words and "**" not in words
     assert 'href="/architecture">Architecture page' in html and 'href="/evaluations">Evaluations page' in html
 

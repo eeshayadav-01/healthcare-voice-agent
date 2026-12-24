@@ -10,7 +10,8 @@ medicine practice. Callers talk to it in the browser (speech by Deepgram); it bo
 and cancels appointments, answers clinic questions, and hands off to staff.
 It does not give medical advice, and it escalates emergencies with a fixed
 script before the model is involved. It can also answer a phone number through
-Twilio ([docs/PHONE.md](docs/PHONE.md)). That is off by default and has not been measured on live calls.
+Twilio ([docs/PHONE.md](docs/PHONE.md)). That is off by default. Five live test calls
+had a median delay of 2.9 s and no unconfirmed changes, but one spelled name took three read-backs.
 
 > **Portfolio project. All data is synthetic.** Identity checks are
 > simulated (name + date of birth); that is not real authentication. The
@@ -255,11 +256,11 @@ reliability claim.
 The full list is in [ENGINEERING_NOTES.md §9](ENGINEERING_NOTES.md). The main ones:
 
 - Simulated identity check (name + DOB), not authentication.
-- Browser voice is half-duplex. Phone calls are tested with stand-ins only, not yet measured
-  live ([their limits](docs/PHONE.md#known-limits)). A turn is held for about a
+- Browser voice is half-duplex. Phone calls were tested live in five calls by one
+  caller, and spelling names was the weak point ([results and limits](docs/PHONE.md#results-2026-12-23)). A turn is held for about a
   second in case the caller goes on (3 s in the middle of a phone number or a
-  spelling), which adds to the delay. The voice delay was measured on 16 turns by one
-  speaker only.
+  spelling), which adds to the delay. The browser voice delay was measured on 16 turns by
+  one speaker only.
 - Small live evaluation: 19 scripted text scenarios with a cooperative scripted
   caller, a few runs, and one model/effort setting.
 - Emergency detection is keyword-based with the model as backstop (it can

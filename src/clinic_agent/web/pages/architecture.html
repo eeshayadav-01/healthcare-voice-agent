@@ -89,7 +89,7 @@
          "why": "Chrome's recognizer often returned no text for a short \"no\".",
          "alt": "Chrome's speech APIs, which were the first version, and before that a planned Pipecat pipeline over WebRTC.",
          "cost": "The microphone is muted while the agent speaks, so callers interrupt with a button or the Esc key.",
-         "limit": "Slow spelling remains unreliable. Phone calls through Twilio are built, but have not been measured on live calls.",
+         "limit": "Slow spelling remains unreliable, also by phone, where one name took three read-backs in five live test calls.",
          "adr": "0006-deepgram-through-our-server", "code": ["src/clinic_agent/deepgram.py", "src/clinic_agent/web/listening.py", "src/clinic_agent/turns.py"], "tests": ["tests/test_voice_web.py", "tests/test_turn_taking.py"]},
         {"id": "identity", "name": "Identity verification",
          "what": "The name and date of birth are read back and then matched against the patient records. %d failed checks lock verification for the call."|format(limits.attempts),

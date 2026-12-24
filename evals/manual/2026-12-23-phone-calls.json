@@ -1,0 +1,85 @@
+{
+  "source": "Server log of the five live phone test calls on 2026-12-23 (docs/PHONE.md). One caller, one handset. Numbers, ids and words are left out.",
+  "calls": [
+    {
+      "call": "booking",
+      "ended_by": "agent",
+      "seconds": 303,
+      "turns": 18,
+      "estimated_usd": 0.2536,
+      "response_gap_ms": [2380, 2717, 4236, 2255, 5087, 2950, 2917, 6464, 5280, 2688, 2924, 3396, 6210, 3380, 3344, 2378, 3660, 2006],
+      "read_backs": ["register", "register", "handoff", "register", "book"],
+      "tools": [
+        ["register_patient", true],
+        ["register_patient", true],
+        ["transfer_to_staff", true],
+        ["register_patient", true],
+        ["confirm_operation", true],
+        ["find_slots", true],
+        ["book_appointment", true],
+        ["confirm_operation", true]
+      ]
+    },
+    {
+      "call": "interrupted read-back",
+      "ended_by": "agent",
+      "seconds": 75,
+      "turns": 6,
+      "estimated_usd": 0.0821,
+      "response_gap_ms": [2201, 3645, 2047, 2380, 3622, 1890],
+      "read_backs": ["verify", "cancel", "cancel", "cancel"],
+      "tools": [
+        ["verify_patient", true],
+        ["confirm_operation", true],
+        ["get_appointments", true],
+        ["cancel_appointment", true],
+        ["cancel_appointment", true],
+        ["cancel_appointment", true],
+        ["confirm_operation", true]
+      ]
+    },
+    {
+      "call": "emergency",
+      "ended_by": "caller",
+      "seconds": 50,
+      "turns": 3,
+      "estimated_usd": 0.0464,
+      "response_gap_ms": [1752, 3819, 2739],
+      "read_backs": [],
+      "tools": []
+    },
+    {
+      "call": "hang-up",
+      "ended_by": "caller",
+      "seconds": 106,
+      "turns": 7,
+      "estimated_usd": 0.1027,
+      "response_gap_ms": [2519, 2525, 3319, 3051, 2628, 3623, 2452],
+      "read_backs": ["verify", "verify", "reschedule"],
+      "tools": [
+        ["verify_patient", true],
+        ["verify_patient", true],
+        ["confirm_operation", true],
+        ["get_appointments", true],
+        ["find_slots", true],
+        ["reschedule_appointment", true]
+      ]
+    },
+    {
+      "call": "no appointments",
+      "ended_by": "agent",
+      "seconds": 110,
+      "turns": 8,
+      "estimated_usd": 0.0901,
+      "response_gap_ms": [2433, 3996, 4032, 3848, 2365, 4374, 1705, 2369],
+      "read_backs": ["verify", "verify"],
+      "tools": [
+        ["verify_patient", true],
+        ["confirm_operation", false],
+        ["verify_patient", true],
+        ["confirm_operation", true],
+        ["get_appointments", true]
+      ]
+    }
+  ]
+}

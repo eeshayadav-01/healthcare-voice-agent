@@ -918,9 +918,9 @@ integrity.
   sent there. Since checkpoint 8, requests opt out of Deepgram's Model
   Improvement Program (`mip_opt_out`). Fine for synthetic data. Background
   speech (a TV) can still be taken for the caller.
-- **Phone calls are not measured yet.** The website is half-duplex and tested in Chrome. Calls
-  through Twilio (T2) allow interrupting by speaking, but have run only against stand-ins.
-  The voice delay was measured on 16 turns by one speaker (§7); the other
+- **Phone calls are measured on a small sample.** Five live calls by one caller on one handset
+  (2026-12-23, [results](docs/PHONE.md#results-2026-12-23)). Spelling a name missed its bar, and
+  speakerphone echo is untested. The website is half-duplex and tested in Chrome. Its voice delay was measured on 16 turns by one speaker (§7); the other
   latency numbers in §7 are text-in to text-out inside the engine.
 - **Live evaluation is small.** 19 scripted text scenarios, a handful of runs,
   one model and effort setting, one fixed date. Pass rates are not
@@ -1251,7 +1251,8 @@ the review found rules that only the page's JavaScript kept, or that a phone tra
 - **Checked by breaking it:** 41 changes were made one at a time in a copy. The first run noticed 35. The other six were
   weak tests, most of which checked only that nothing was booked, which a later timeout also ensures. They now check
   that the read-back was never accepted as heard, and all 41 are noticed.
-- **Not tested:** real audio, echo, delay, spelling by phone, and Twilio's actual signature on the stream.
+- **Not tested at this point:** real audio, echo, delay, spelling by phone, and Twilio's actual signature on the stream.
+  The live calls on 2026-12-23 covered all of these except speakerphone echo ([results](docs/PHONE.md#results-2026-12-23)).
 
 **After the review of PR #10 (2026-12-23, tested offline only).** The review reproduced these problems with stand-ins:
 - **Echo could confirm a change.** A quiet echo of "Shall I go ahead?", arriving just after the read-back counted as
